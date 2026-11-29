@@ -1,0 +1,22 @@
+# Local secrets and environment settings
+.env
+.env.*
+!.env.example
+
+# Editor and operating system files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Local dependencies and caches
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Browser automation artifacts
+.agents/
+skills-lock.json
