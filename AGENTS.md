@@ -1,6 +1,6 @@
 # ESP Clock
 
-Custom ESP32 firmware for four-digit, seven-segment pixel-strip clocks.
+Custom Rust (`std` on ESP-IDF) firmware for four-digit, seven-segment pixel-strip **Devices**.
 
 ## References
 
@@ -8,5 +8,5 @@ Custom ESP32 firmware for four-digit, seven-segment pixel-strip clocks.
 
 ## Guardrails
 
-- **Live clocks:** Never write configuration, flash firmware, or open the USB serial port (which can reset the board) without explicit user authorization for that action.
+- **Live devices:** Never write configuration, flash firmware, run deploy/provisioning tasks (`deploy-usb`, `deploy-ota`, `provision-wifi`), or open the USB serial port (which can reset the Device) without explicit user authorization for that action.
 - **Electrical safety:** Treat calibrated brightness ceilings and pixel-layout validation as hard safety bounds; keep outputs off rather than driving an unvalidated layout or exceeding power limits.

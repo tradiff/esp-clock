@@ -1,0 +1,9 @@
+[env]
+MCU = "esp32"
+ESP_IDF_SYS_ROOT_CRATE = "clock-firmware"
+ESP_IDF_VERSION = "tag:v6.1.1"
+ESP_IDF_TOOLS_INSTALL_DIR = "global"
+
+[target.xtensa-esp32-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc"]

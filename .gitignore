@@ -10,6 +10,12 @@ Thumbs.db
 .idea/
 *.swp
 
+# Rust / ESP-IDF build artifacts
+/target/
+.embuild/
+dist/
+sdkconfig
+
 # Local dependencies and caches
 node_modules/
 __pycache__/

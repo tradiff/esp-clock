@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Device administration</title><link rel="stylesheet" href="/app.css"></head>
+<body><main>
+<header><h1>Device administration</h1><p>Trusted network only · changes take effect immediately</p></header>
+<p id="notice" role="status"></p>
+<section><h2>Status</h2><div id="status">Loading…</div></section>
+<section><h2>Live control</h2>
+<p>Animation colors are normalized; Brightness controls their intensity.</p>
+<div class="row"><label>Preset <select id="livePreset"></select></label><button id="selectPreset">Select Preset</button><button id="resume">Resume Schedule</button></div>
+<div class="row"><label>Brightness <input id="brightnessRange" type="range" min="2" max="255" value="2"></label><label>Brightness value <input id="brightness" type="number" min="2" max="255"></label><label>Animation color <input id="color" type="color" value="#ff0000"></label><label>Hex <input id="colorHex" type="text" value="#FF0000" maxlength="7" size="8" spellcheck="false" pattern="#[0-9A-Fa-f]{6}"></label><button id="apply">Apply ad-hoc</button></div>
+<div class="row"><span class="muted">Quick colors:</span><button type="button" class="swatch" data-color="#FF0000">Red</button><button type="button" class="swatch" data-color="#00FF00">Green</button><button type="button" class="swatch" data-color="#0000FF">Blue</button><button type="button" class="swatch" data-color="#6600FF">Purple</button><button type="button" class="swatch" data-color="#FF8000">Orange</button><button type="button" class="swatch" data-color="#FFFFFF">White</button></div>
+<div class="row"><label>Preset name <input id="saveName" maxlength="64"></label><label><input id="overwrite" type="checkbox"> Overwrite existing</label><button id="savePreset">Save to Preset</button></div>
+</section>
+<section><h2>Presets</h2><div id="presets"></div><p>Edit definitions or Schedule rules in the configuration editor below, then import the whole candidate.</p>
+<div class="row"><label>Preset name <input id="presetName" maxlength="64"></label><label>Brightness <input id="presetBrightness" type="number" min="2" max="255"></label><label>Animation color <input id="presetColor" type="color" value="#ff0000"></label><label>Hex <input id="presetColorHex" type="text" value="#FF0000" maxlength="7" size="8" spellcheck="false" pattern="#[0-9A-Fa-f]{6}"></label><label><input id="presetOverwrite" type="checkbox"> Overwrite existing</label><button id="putPreset">Create or update</button></div>
+<div class="row"><label>Rename from <input id="oldName"></label><label>to <input id="newName"></label><button id="rename">Rename Preset</button></div>
+<div class="row"><label>Delete Preset <input id="deleteName"></label><button id="delete">Delete</button></div>
+</section>
+<section><h2>Schedule</h2><div id="schedule"></div><p>Saving a Schedule rule or default Preset imports the updated configuration and resets any live override or saved live state.</p>
+<div class="row"><label>Start time <input id="ruleTime" type="time"></label><label>Preset <select id="rulePreset"></select></label><button id="putRule">Add or update rule</button></div>
+<div class="row"><label>Rule <select id="ruleList"></select></label><button id="deleteRule">Delete rule</button></div>
+<div class="row"><label>Default Preset <select id="defaultPreset"></select></label><button id="setDefault">Save default</button></div></section>
+<section><h2>Configuration and layout</h2>
+<p class="warning">Reference templates are uncalibrated. Measure a safe ceiling and set calibration_confirmed only after calibration. The Device sends no nonblack frame until the complete configuration is valid; without a power cutoff, a strip may retain an earlier frame.</p>
+<div class="row"><button id="bedroom">Bedroom reference (38 Pixels)</button><button id="living">Living room reference (252 Pixels)</button><button id="load">Load saved configuration</button><button id="export">Download redacted configuration</button></div>
+<label>Configuration JSON <textarea id="config" rows="24" spellcheck="false"></textarea></label>
+<button id="import">Validate and import</button>
+</section>
+<section><h2>Firmware update</h2><p>Upload the app-only <code>app.bin</code>, never the full recovery image.</p>
+<input id="firmware" type="file" accept=".bin,application/octet-stream"><button id="upload">Upload firmware</button><progress id="progress" max="100" value="0"></progress><p id="uploadStatus"></p><button id="reboot">Reboot Device</button></section>
+</main><script src="/app.js"></script></body></html>

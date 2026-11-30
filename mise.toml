@@ -1,0 +1,37 @@
+[tools]
+rust = { version = "1.94.0", profile = "minimal" }
+cmake = "4.0.3"
+ninja = "1.12.1"
+python = "3.13.9"
+"github:esp-rs/espup" = "0.19.0"
+"github:esp-rs/espflash" = { version = "4.7.0", matching_regex = "^espflash-" }
+"cargo:ldproxy" = "0.3.5"
+
+[tasks.install]
+description = "Install development tools and the ESP32 Rust toolchain"
+run = """
+mise install
+espup install --targets esp32 --toolchain-version 1.97.0.0
+"""
+
+[tasks.test]
+description = "Run host tests without hardware"
+run = "cargo +1.94.0 test --locked -p clock-core -p clock-cli"
+
+[tasks.build]
+description = "Build firmware and package release images"
+run = "bash tools/build.sh"
+
+[tasks.deploy-usb]
+description = "Destructively write the full recovery image over USB"
+depends = ["build"]
+run = "espflash write-bin --chip esp32 0x0 dist/fullrecovery.bin"
+
+[tasks.deploy-ota]
+description = "Upload an app-only image over HTTP"
+run = "cargo +1.94.0 run --locked -p clock-cli -- deploy-ota"
+
+[tasks.provision-wifi]
+description = "Provision WiFi over USB"
+raw = true
+run = "cargo +1.94.0 run --locked -p clock-cli -- provision-wifi"

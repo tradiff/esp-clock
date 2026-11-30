@@ -1,0 +1,7 @@
+[idf_format_args]
+partition_table = "partitions.csv"
+# A missing build must fail rather than silently use espflash's bootloader.
+bootloader = "dist/bootloader.bin"
+
+[flash]
+size = "4MB"

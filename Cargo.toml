@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["crates/clock-core", "crates/clock-cli", "crates/clock-firmware"]
+default-members = ["crates/clock-core", "crates/clock-cli"]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
