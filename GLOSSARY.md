@@ -1,11 +1,15 @@
 # ESP Clock
 
-Domain vocabulary for the pixel-strip clock: what illuminates, how it looks, and how it is selected over time.
+Domain vocabulary for the pixel-strip clock device: what illuminates, how it looks, and how it is selected over time.
 
 ## Language
 
+**Device**:
+One ESP32-based pixel-strip clock unit running this firmware, with its own persisted configuration and credentials.
+_Avoid_: Clock (for the hardware unit), board, node
+
 **Pixel**:
-One individually addressable light element on a clock strip.
+One individually addressable light element on a **Device** strip.
 _Avoid_: LED
 
 **Time mask**:
@@ -28,7 +32,7 @@ A steady orange color on the colon indicating an active fault, taking precedence
 
 **Preset**:
 A saved combination of **Brightness** and **Animation**, uniquely identified by its display name.
-A clock may have an active **Preset** or none—such as after ad-hoc **Brightness** or **Animation** changes, or when none are defined.
+A **Device** may have an active **Preset** or none—such as after ad-hoc **Brightness** or **Animation** changes, or when none are defined.
 _Avoid_: Appearance, mode
 
 **Schedule**:
