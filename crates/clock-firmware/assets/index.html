@@ -1,32 +1,233 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Device administration</title><link rel="stylesheet" href="/app.css"></head>
-<body><main>
-<header><h1>Device administration</h1><p>Trusted network only · changes take effect immediately</p></header>
-<p id="notice" role="status"></p>
-<section><h2>Status</h2><div id="status">Loading…</div></section>
-<section><h2>Live control</h2>
-<p>Animation colors are normalized; Brightness controls their intensity.</p>
-<div class="row"><label>Preset <select id="livePreset"></select></label><button id="selectPreset">Select Preset</button><button id="resume">Resume Schedule</button></div>
-<div class="row"><label>Brightness <input id="brightnessRange" type="range" min="2" max="255" value="2"></label><label>Brightness value <input id="brightness" type="number" min="2" max="255"></label><label>Animation color <input id="color" type="color" value="#ff0000"></label><label>Hex <input id="colorHex" type="text" value="#FF0000" maxlength="7" size="8" spellcheck="false" pattern="#[0-9A-Fa-f]{6}"></label><button id="apply">Apply ad-hoc</button></div>
-<div class="row"><span class="muted">Quick colors:</span><button type="button" class="swatch" data-color="#FF0000">Red</button><button type="button" class="swatch" data-color="#00FF00">Green</button><button type="button" class="swatch" data-color="#0000FF">Blue</button><button type="button" class="swatch" data-color="#6600FF">Purple</button><button type="button" class="swatch" data-color="#FF8000">Orange</button><button type="button" class="swatch" data-color="#FFFFFF">White</button></div>
-<div class="row"><label>Preset name <input id="saveName" maxlength="64"></label><label><input id="overwrite" type="checkbox"> Overwrite existing</label><button id="savePreset">Save to Preset</button></div>
-</section>
-<section><h2>Presets</h2><div id="presets"></div><p>Edit definitions or Schedule rules in the configuration editor below, then import the whole candidate.</p>
-<div class="row"><label>Preset name <input id="presetName" maxlength="64"></label><label>Brightness <input id="presetBrightness" type="number" min="2" max="255"></label><label>Animation color <input id="presetColor" type="color" value="#ff0000"></label><label>Hex <input id="presetColorHex" type="text" value="#FF0000" maxlength="7" size="8" spellcheck="false" pattern="#[0-9A-Fa-f]{6}"></label><label><input id="presetOverwrite" type="checkbox"> Overwrite existing</label><button id="putPreset">Create or update</button></div>
-<div class="row"><label>Rename from <input id="oldName"></label><label>to <input id="newName"></label><button id="rename">Rename Preset</button></div>
-<div class="row"><label>Delete Preset <input id="deleteName"></label><button id="delete">Delete</button></div>
-</section>
-<section><h2>Schedule</h2><div id="schedule"></div><p>Saving a Schedule rule or default Preset imports the updated configuration and resets any live override or saved live state.</p>
-<div class="row"><label>Start time <input id="ruleTime" type="time"></label><label>Preset <select id="rulePreset"></select></label><button id="putRule">Add or update rule</button></div>
-<div class="row"><label>Rule <select id="ruleList"></select></label><button id="deleteRule">Delete rule</button></div>
-<div class="row"><label>Default Preset <select id="defaultPreset"></select></label><button id="setDefault">Save default</button></div></section>
-<section><h2>Configuration and layout</h2>
-<p class="warning">Reference templates are uncalibrated. Measure a safe ceiling and set calibration_confirmed only after calibration. The Device sends no nonblack frame until the complete configuration is valid; without a power cutoff, a strip may retain an earlier frame.</p>
-<div class="row"><button id="bedroom">Bedroom reference (38 Pixels)</button><button id="living">Living room reference (252 Pixels)</button><button id="load">Load saved configuration</button><button id="export">Download redacted configuration</button></div>
-<label>Configuration JSON <textarea id="config" rows="24" spellcheck="false"></textarea></label>
-<button id="import">Validate and import</button>
-</section>
-<section><h2>Firmware update</h2><p>Upload the app-only <code>app.bin</code>, never the full recovery image.</p>
-<input id="firmware" type="file" accept=".bin,application/octet-stream"><button id="upload">Upload firmware</button><progress id="progress" max="100" value="0"></progress><p id="uploadStatus"></p><button id="reboot">Reboot Device</button></section>
-</main><script src="/app.js"></script></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Device administration</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <h1 id="deviceTitle">Device administration</h1>
+    <div class="health-pills" id="healthPills" aria-label="Device health summary"></div>
+  </header>
+
+  <div id="banners" class="banners" aria-live="polite"></div>
+
+  <section class="console-hero" aria-label="Live Device Display">
+    <div class="clock-stage" id="clockStage">
+      <svg id="clockSvg" class="clock-svg" viewBox="0 0 264 76" role="img" aria-label="Device Display mask preview"></svg>
+    </div>
+    <dl class="hero-metrics" id="status"></dl>
+  </section>
+
+  <nav class="tabs" role="tablist" aria-label="Administration sections">
+    <button type="button" class="tab" role="tab" id="tabControl" aria-selected="true" aria-controls="panelControl" data-tab="control">Control</button>
+    <button type="button" class="tab" role="tab" id="tabSchedule" aria-selected="false" aria-controls="panelSchedule" data-tab="schedule">Schedule <span id="tabScheduleCount" class="tab-count">0</span></button>
+    <button type="button" class="tab" role="tab" id="tabSystem" aria-selected="false" aria-controls="panelSystem" data-tab="system">System</button>
+  </nav>
+
+  <main>
+    <section id="panelControl" class="tab-panel" role="tabpanel" aria-labelledby="tabControl">
+      <div class="panel-grid">
+        <div class="surface">
+          <div class="section-head">
+            <h2>Live control</h2>
+            <button type="button" id="resume" class="btn-secondary">Resume Schedule</button>
+          </div>
+
+          <div class="stack-form">
+            <div class="field-block">
+              <label for="brightnessRange">Brightness</label>
+              <div class="slider-row">
+                <input id="brightnessRange" type="range" min="2" max="255" value="2" aria-valuetext="2">
+                <label class="sr-only" for="brightness">Brightness value</label>
+                <input id="brightness" class="num-input" type="number" min="2" max="255" inputmode="numeric">
+              </div>
+            </div>
+
+            <div class="field-block">
+              <div class="color-controls">
+                <div class="color-picker-wrap">
+                  <label for="color">Animation color</label>
+                  <span class="color-pair">
+                    <input id="color" type="color" value="#ff0000">
+                    <input id="colorHex" class="hex-input" type="text" value="#FF0000" maxlength="7" size="8" spellcheck="false" pattern="#[0-9A-Fa-f]{6}" aria-label="Animation color hex">
+                  </span>
+                </div>
+                <div class="swatches-wrap">
+                  <span class="field-label">Quick colors</span>
+                  <div class="swatches" role="group" aria-label="Quick colors">
+                    <button type="button" class="swatch" data-color="#FF0000"><span class="dot" style="--swatch:#FF0000" aria-hidden="true"></span>Red</button>
+                    <button type="button" class="swatch" data-color="#FF8000"><span class="dot" style="--swatch:#FF8000" aria-hidden="true"></span>Orange</button>
+                    <button type="button" class="swatch" data-color="#00FF00"><span class="dot" style="--swatch:#00FF00" aria-hidden="true"></span>Green</button>
+                    <button type="button" class="swatch" data-color="#0000FF"><span class="dot" style="--swatch:#0000FF" aria-hidden="true"></span>Blue</button>
+                    <button type="button" class="swatch" data-color="#6600FF"><span class="dot" style="--swatch:#6600FF" aria-hidden="true"></span>Purple</button>
+                    <button type="button" class="swatch" data-color="#FFFFFF"><span class="dot" style="--swatch:#FFFFFF" aria-hidden="true"></span>White</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="action-bar divider-top">
+              <button type="button" id="openSavePreset" class="btn-primary">Save as Preset</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="surface">
+          <div class="section-head">
+            <h2>Presets</h2>
+            <span id="presetCount" class="mono-meta">0 saved</span>
+          </div>
+
+          <div id="presets" class="item-list" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panelSchedule" class="tab-panel" role="tabpanel" aria-labelledby="tabSchedule" hidden>
+      <div class="surface">
+        <div class="section-head">
+          <h2>Schedule</h2>
+          <span id="scheduleNext" class="mono-meta">Next change: none</span>
+        </div>
+        <p class="prose">Daily local-time rules derive the active Preset. Saving a Schedule rule or default Preset imports the updated configuration and resets any live override.</p>
+
+        <div id="schedule" class="item-list"></div>
+
+        <form id="putRuleForm" class="inline-form">
+          <div class="field-wrap"><label for="ruleTime">Start time</label><input id="ruleTime" type="time" required></div>
+          <div class="field-wrap"><label for="rulePreset">Preset</label><select id="rulePreset"></select></div>
+          <button type="submit" id="putRule" class="btn-primary">Add rule</button>
+          <button type="button" id="cancelRuleEdit" class="btn-ghost" hidden>Cancel</button>
+        </form>
+
+        <form id="defaultPresetForm" class="inline-form divider-top">
+          <div class="field-wrap"><label for="defaultPreset">Default Preset</label><select id="defaultPreset"></select></div>
+          <button type="submit" id="setDefault" class="btn-secondary">Save default</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="panelSystem" class="tab-panel" role="tabpanel" aria-labelledby="tabSystem" hidden>
+      <div class="surface">
+        <div class="section-head">
+          <h2>Device telemetry</h2>
+          <span id="telemetryBoot" class="pill pill-neutral">Checking</span>
+        </div>
+        <dl class="detail-grid" id="systemDetails"></dl>
+      </div>
+
+      <div class="surface">
+        <div class="section-head">
+          <h2>Configuration and layout</h2>
+          <span id="calBadge" class="pill pill-neutral">Unknown</span>
+        </div>
+        <div class="toolbar">
+          <button type="button" id="load" class="btn-secondary">Load saved JSON</button>
+          <button type="button" id="bedroom" class="btn-secondary">Bedroom reference (38 Pixels)</button>
+          <button type="button" id="living" class="btn-secondary">Living room reference (252 Pixels)</button>
+          <button type="button" id="export" class="btn-ghost">Download redacted JSON</button>
+        </div>
+        <div class="field-block">
+          <label for="config">Configuration JSON</label>
+          <textarea id="config" rows="16" spellcheck="false" placeholder="Load saved configuration or a reference template to inspect and edit JSON…"></textarea>
+          <p id="configError" class="inline-error" role="alert" hidden></p>
+        </div>
+        <div class="action-bar">
+          <button type="button" id="import" class="btn-danger">Validate and import</button>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="section-head">
+          <h2>Firmware update</h2>
+          <span id="otaVersion" class="mono-meta"></span>
+        </div>
+        <p class="prose">Upload the app-only <code>app.bin</code>, never <code>fullrecovery.bin</code>. Accepted updates automatically reboot the Device into the inactive partition.</p>
+        <div class="ota-row">
+          <div class="field-wrap file-label">
+            <label for="firmware">Firmware image (<code>app.bin</code>)</label>
+            <input id="firmware" type="file" accept=".bin,application/octet-stream">
+          </div>
+          <button type="button" id="upload" class="btn-primary">Upload firmware</button>
+        </div>
+        <p id="firmwareWarn" class="inline-error" role="alert" hidden></p>
+        <progress id="progress" max="100" value="0" aria-label="Firmware upload progress"></progress>
+        <p id="uploadStatus" class="upload-status" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="surface surface-danger">
+        <div class="section-head">
+          <h2>Reboot Device</h2>
+        </div>
+        <p class="prose">Restarts the firmware immediately. Active HTTP connections drop for several seconds while WiFi reconnects.</p>
+        <div class="action-bar">
+          <button type="button" id="reboot" class="btn-danger">Reboot Device</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast" hidden>
+  <span id="notice" role="status" aria-live="polite"></span>
+  <button type="button" id="toastClose" class="toast-close" aria-label="Dismiss message">&times;</button>
+</div>
+
+<dialog id="savePresetDialog" class="dialog">
+  <div class="dialog-body">
+    <div class="section-head dialog-head">
+      <h2>Save as Preset</h2>
+      <span id="saveLiveSummary" class="mono-meta"></span>
+    </div>
+    <p class="prose">Overwrite an existing Preset with the current live Brightness and Animation, or save as a new Preset.</p>
+
+    <div id="saveOverwriteBlock" class="dialog-section" hidden>
+      <span class="field-label">Overwrite existing Preset</span>
+      <div id="savePresetList" class="item-list"></div>
+    </div>
+
+    <form id="saveNewPresetForm" class="stack-form compact-form divider-top">
+      <div class="field-wrap">
+        <label for="saveName">New Preset name</label>
+        <input id="saveName" maxlength="64" placeholder="e.g. Night Red" required>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" id="savePresetCancel" class="btn-ghost">Cancel</button>
+        <button type="submit" id="savePreset" class="btn-primary">Save new Preset</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="confirmDialog" class="dialog">
+  <form method="dialog" class="dialog-body">
+    <h2 id="confirmTitle">Confirm action</h2>
+    <p id="confirmMessage" class="prose"></p>
+    <div id="confirmExtra" class="dialog-extra" hidden></div>
+    <div class="dialog-actions">
+      <button type="button" id="confirmCancel" class="btn-ghost">Cancel</button>
+      <button type="submit" id="confirmOk" class="btn-danger">Confirm</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="renameDialog" class="dialog">
+  <form id="renameForm" class="dialog-body">
+    <h2>Rename Preset</h2>
+    <p id="renameSubtitle" class="prose"></p>
+    <div class="field-wrap"><label for="newName">New Preset name</label><input id="newName" maxlength="64" required></div>
+    <input id="oldName" type="hidden">
+    <div class="dialog-actions">
+      <button type="button" id="renameCancel" class="btn-ghost">Cancel</button>
+      <button type="submit" id="rename" class="btn-primary">Rename Preset</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/app.js"></script>
+</body>
+</html>

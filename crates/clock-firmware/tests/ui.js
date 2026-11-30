@@ -9,8 +9,10 @@ function element(id) {
   if (!elements.has(id)) {
     elements.set(id, {
       value: "", textContent: "", min: "", max: "", disabled: false,
-      files: [], options: [], children: [], checked: false,
-      append(child) { this.children.push(child); },
+      files: [], options: [], children: [], checked: false, hidden: false,
+      dataset: {}, attrs: {},
+      setAttribute(name, value) { this.attrs[name] = value; },
+      append(...nodes) { this.children.push(...nodes); },
       replaceChildren() { this.options = []; this.children = []; },
       add(option) { this.options.push(option); }
     });
@@ -28,7 +30,12 @@ const status = {
 };
 const config = {
   minimum_brightness: 2, default_brightness: 20, calibrated_ceiling: 100,
-  presets: [], schedule: []
+  presets: [
+    { name: "Night Red", brightness: 6, animation: { type: "solid", color: "#FF0000" } }
+  ],
+  schedule: [
+    { start_minute: 1320, preset: "Night Red" }
+  ]
 };
 const requests = [];
 let configFetches = 0;
@@ -59,7 +66,7 @@ vm.runInContext(fs.readFileSync("crates/clock-firmware/assets/app.js", "utf8"), 
   await vm.runInContext("refresh()", context);
   assert.equal(element("brightness").value, 20);
   assert.equal(element("brightnessRange").value, 20);
-  assert(element("status").children.some(child => child.textContent.includes("NTP succeeded: no")));
+  assert(element("systemDetails").children.some(child => child.textContent.includes("Not yet synced")));
   const fetchesAfterFirst = configFetches;
   await vm.runInContext("refresh()", context);
   assert.equal(configFetches, fetchesAfterFirst);
@@ -67,10 +74,69 @@ vm.runInContext(fs.readFileSync("crates/clock-firmware/assets/app.js", "utf8"), 
   await vm.runInContext("refresh()", context);
   assert.equal(configFetches, fetchesAfterFirst + 1);
 
-  await element("putPreset").onclick();
-  assert.equal(requests.length, 0);
-  assert.equal(element("notice").textContent, "Enter a Brightness value");
+  // Live hex input takes effect immediately and normalizes color
+  element("brightness").value = "100";
+  element("brightness").min = "2";
+  element("brightness").max = "100";
+  element("colorHex").value = "6600ff";
+  await element("colorHex").oninput();
+  assert.equal(element("color").value, "#6600ff");
+  assert.equal(element("colorHex").value, "#6600FF");
+  assert.deepEqual(requests, [{
+    path: "/api/live",
+    method: "POST",
+    body: { action: "ad_hoc", brightness: 100, animation: { type: "solid", color: "#6600FF" } }
+  }]);
 
+  // Out-of-bounds brightness is rejected on change instead of silently clamped
+  element("brightness").value = "150";
+  await element("brightness").onchange();
+  assert.equal(requests.length, 1);
+  assert(element("notice").textContent.includes("calibrated ceiling"));
+  assert.equal(element("notice").attrs.role, "alert");
+  assert.equal(element("toast").dataset.tone, "error");
+
+  // Save as Preset flow: dialog lists existing presets to overwrite and supports entering a new name
+  element("brightness").value = "50";
+  element("openSavePreset").onclick();
+  assert.equal(element("savePresetList").children.length, 1);
+  assert.equal(element("saveOverwriteBlock").hidden, false);
+
+  // Saving a new Preset sends live update then save_to_preset (overwrite: false)
+  requests.length = 0;
+  element("saveName").value = "Evening Purple";
+  await element("savePreset").onclick();
+  assert.deepEqual(requests, [
+    {
+      path: "/api/live",
+      method: "POST",
+      body: { action: "ad_hoc", brightness: 50, animation: { type: "solid", color: "#6600FF" } }
+    },
+    {
+      path: "/api/live",
+      method: "POST",
+      body: { action: "save_to_preset", name: "Evening Purple", overwrite: false }
+    }
+  ]);
+
+  // Overwriting an existing Preset from the Save as Preset popup sends overwrite: true
+  requests.length = 0;
+  const overwriteBtn = element("savePresetList").children[0].children[1].children[0];
+  await overwriteBtn.onclick();
+  assert.deepEqual(requests, [
+    {
+      path: "/api/live",
+      method: "POST",
+      body: { action: "ad_hoc", brightness: 50, animation: { type: "solid", color: "#6600FF" } }
+    },
+    {
+      path: "/api/live",
+      method: "POST",
+      body: { action: "save_to_preset", name: "Night Red", overwrite: true }
+    }
+  ]);
+
+  // OTA upload behavior
   element("firmware").files = [{}];
   element("upload").onclick();
   assert.equal(element("upload").disabled, true);
@@ -86,18 +152,42 @@ vm.runInContext(fs.readFileSync("crates/clock-firmware/assets/app.js", "utf8"), 
   assert.equal(element("uploadStatus").textContent, "Upload failed");
   assert.equal(element("upload").disabled, false);
 
-  element("colorHex").value = "6600ff";
-  element("colorHex").oninput();
-  assert.equal(element("color").value, "#6600ff");
-  element("brightness").value = "100";
-  element("brightness").min = "2";
-  element("brightness").max = "100";
-  await element("apply").onclick();
-  assert.equal(element("colorHex").value, "#6600FF");
-  assert.deepEqual(requests, [{
-    path: "/api/live",
-    method: "POST",
-    body: { action: "ad_hoc", brightness: 100, animation: { type: "solid", color: "#6600FF" } }
-  }]);
+  // Recovery firmware filename is blocked client-side before OTA upload
+  element("firmware").files = [{ name: "fullrecovery.bin", size: 4194304 }];
+  element("upload").onclick();
+  assert.equal(element("upload").disabled, false);
+  assert(element("firmwareWarn").textContent.includes("fullrecovery.bin"));
+  assert.equal(element("firmwareWarn").hidden, false);
+
+  // Schedule edit shows Cancel, updates the rule cleanly, and Cancel exits edit mode
+  const schedActions = element("schedule").children[0].children[1];
+  assert.equal(schedActions.children[1].textContent, "Delete");
+  schedActions.children[0].onclick();
+  assert.equal(element("ruleTime").value, "22:00");
+  assert.equal(element("putRule").textContent, "Save rule");
+  assert.equal(element("cancelRuleEdit").hidden, false);
+  element("cancelRuleEdit").onclick();
+  assert.equal(element("ruleTime").value, "");
+  assert.equal(element("putRule").textContent, "Add rule");
+  assert.equal(element("cancelRuleEdit").hidden, true);
+
+  // Editing a rule's start time replaces the original rule instead of duplicating it
+  requests.length = 0;
+  schedActions.children[0].onclick();
+  element("ruleTime").value = "22:30";
+  element("rulePreset").value = "Night Red";
+  await element("putRule").onclick();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, "/api/config");
+  assert.deepEqual(requests[0].body.schedule, [{ start_minute: 1350, preset: "Night Red" }]);
+  assert.equal(element("cancelRuleEdit").hidden, true);
+
+  // Pending OTA verification disables write actions
+  status.firmware = { pending_verify: true, ota_state_known: true, boot_health: "checking" };
+  await vm.runInContext("refresh()", context);
+  assert.equal(element("openSavePreset").disabled, true);
+  assert.equal(element("savePreset").disabled, true);
+  assert.equal(element("import").disabled, true);
+
   console.log("UI behavior checks passed");
 })().catch(error => { console.error(error); process.exitCode = 1; });
