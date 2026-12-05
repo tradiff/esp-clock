@@ -221,8 +221,53 @@ fn all_digits_12_hour_conversion_and_spares() {
 }
 
 #[test]
+fn brightness_levels_use_the_calibrated_raw_range() {
+    let mut config = calibrated(profiles::bedroom());
+    config.minimum_brightness = 20;
+    config.calibrated_ceiling = 80;
+    config.startup_brightness = 1;
+    config.default_brightness = 100;
+    config.validate().unwrap();
+    assert!(config.validate_settings(0, &red()).is_err());
+    assert!(config.validate_settings(101, &red()).is_err());
+    for (level, raw) in [(1, 20), (50, 50), (100, 80)] {
+        config.validate_settings(level, &red()).unwrap();
+        let frame = render::render(&config, Some((12, 0)), level, &red(), 0, true);
+        assert_eq!(frame[3], Color::new(raw, 0, 0));
+        assert_eq!(frame[10], Color::new(raw, raw / 2, 0));
+    }
+    let startup = render::render(&config, None, 100, &red(), 0, true);
+    assert_eq!(startup[10], Color::new(20, 10, 0));
+}
+
+#[test]
+fn every_brightness_level_stays_inside_calibrated_bounds() {
+    for (min, max) in [(2, 2), (2, 3), (2, 20), (2, 100), (2, 255), (20, 80), (250, 255)] {
+        let mut config = calibrated(profiles::bedroom());
+        config.minimum_brightness = min;
+        config.calibrated_ceiling = max;
+        config.startup_brightness = 1;
+        config.default_brightness = 100;
+        config.validate().unwrap();
+        let mut previous = min;
+        for level in 1..=100 {
+            let frame = render::render(&config, Some((12, 0)), level, &red(), 0, true);
+            let raw = frame[3].r;
+            assert!(raw >= previous && raw >= min && raw <= max);
+            assert_eq!(frame[10].r, raw);
+            assert!(frame[10].g > 0);
+            assert!(frame.iter().all(|pixel| pixel.r <= max && pixel.g <= max && pixel.b <= max));
+            if level == 1 { assert_eq!(raw, min); }
+            if level == 100 { assert_eq!(raw, max); }
+            previous = raw;
+        }
+    }
+}
+
+#[test]
 fn startup_animation_fault_and_ceiling_are_safe() {
-    let config = calibrated(profiles::bedroom());
+    let mut config = calibrated(profiles::bedroom());
+    config.startup_brightness = 1;
     let first = render::render(&config, None, 100, &red(), 0, false);
     let later = render::render(&config, None, 100, &red(), 100_000, false);
     let mask = render::display_mask(&config, None, false).unwrap();
@@ -276,7 +321,7 @@ fn normalized_colors_and_every_valid_brightness_stay_nonblack() {
             Color::new(n, 0, 255),
         ] {
             let animation = AnimationConfig::solid(color);
-            for brightness in 2..=255 {
+            for brightness in 1..=100 {
                 let frame =
                     render::render(&config, Some((11, 11)), brightness, &animation, 0, false);
                 let mask = render::display_mask(&config, Some((11, 11)), false).unwrap();
@@ -286,7 +331,9 @@ fn normalized_colors_and_every_valid_brightness_stay_nonblack() {
                     .all(|(p, on)| (*p != render::OFF) == on));
                 assert!(frame
                     .iter()
-                    .all(|p| p.r <= brightness && p.g <= brightness && p.b <= brightness));
+                    .all(|p| p.r <= config.calibrated_ceiling
+                        && p.g <= config.calibrated_ceiling
+                        && p.b <= config.calibrated_ceiling));
             }
         }
     }
@@ -298,7 +345,7 @@ fn primary_and_white_channel_values_are_exact_after_gamma_and_brightness() {
     config.calibrated_ceiling = 255;
     for gamma in 10..=40 {
         config.strip.color_gamma_tenths = gamma;
-        for brightness in [2, 20, 64, 128, 255] {
+        for (brightness, raw) in [(1, 2), (8, 20), (25, 63), (50, 127), (100, 255)] {
             for color in [
                 Color::new(255, 0, 0),
                 Color::new(0, 255, 0),
@@ -309,9 +356,9 @@ fn primary_and_white_channel_values_are_exact_after_gamma_and_brightness() {
                 let frame =
                     render::render(&config, Some((12, 0)), brightness, &animation, 0, false);
                 let expected = Color::new(
-                    if color.r == 255 { brightness } else { 0 },
-                    if color.g == 255 { brightness } else { 0 },
-                    if color.b == 255 { brightness } else { 0 },
+                    if color.r == 255 { raw } else { 0 },
+                    if color.g == 255 { raw } else { 0 },
+                    if color.b == 255 { raw } else { 0 },
                 );
                 let mask = render::display_mask(&config, Some((12, 0)), false).unwrap();
                 for (pixel, on) in frame.iter().zip(mask) {
@@ -332,9 +379,9 @@ fn solid_gamma_is_uniform_across_digits_and_preserves_fault_and_spare_pixels() {
         config.calibrated_ceiling = 255;
         let animation = AnimationConfig::solid(Color::new(102, 128, 255));
         for (gamma, brightness, expected, fault_color) in [
-            (10, 64, Color::new(25, 32, 64), Color::new(64, 32, 0)),
-            (28, 128, Color::new(10, 18, 128), Color::new(128, 64, 0)),
-            (40, 255, Color::new(7, 16, 255), Color::new(255, 128, 0)),
+            (10, 25, Color::new(25, 31, 63), Color::new(63, 31, 0)),
+            (28, 50, Color::new(9, 18, 127), Color::new(127, 63, 0)),
+            (40, 100, Color::new(7, 16, 255), Color::new(255, 128, 0)),
         ] {
             config.strip.color_gamma_tenths = gamma;
             for fault in [false, true] {

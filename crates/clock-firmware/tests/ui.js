@@ -157,13 +157,15 @@ function findEnumInputs(key) {
   assert.equal(catalogFetches, 1);
   assert.equal(element("brightness").value, 20);
   assert.equal(element("brightnessRange").value, 20);
+  assert(element("status").children.some(child => child.textContent === "Brightness20"));
   assert.equal(element("animationId").value, "solid");
   assert.equal(element("speedBlock").hidden, false);
   assert(element("systemDetails").children.some(child => child.textContent.includes("Not yet synced")));
   assert.equal(
     element("presets").children[0].children[0].children[1].children[1].textContent,
-    "Solid · speed 50 · #FF0000 · Brightness 6 / 100"
+    "Solid · speed 50 · #FF0000 · Brightness 6"
   );
+  assert(element("schedule").children[0].textContent.includes("Brightness 6"));
   // The preview uses the Device's color gamma, but not on the fault colon.
   const segment = makeMockEl();
   segment.setAttribute("data-digit", "1");
@@ -216,6 +218,38 @@ function findEnumInputs(key) {
   )({ digit: 3, seg: 6 })`, context);
   assert(parseInt(overlappingG.slice(1, 3), 16) > 230);
 
+  // Brightness is sent and displayed directly on the 1–100 scale.
+  config.calibrated_ceiling = 255;
+  status.brightness = 3;
+  await vm.runInContext("refresh(true)", context);
+  assert.equal(element("brightness").value, 3);
+  assert.equal(vm.runInContext("brightnessText(1)", context), "1");
+  assert.equal(vm.runInContext("brightnessText(100)", context), "100");
+  assert.equal(vm.runInContext("brightnessText(101)", context), "—");
+  const preservedColor = findParamInput("color");
+  preservedColor.value = "#00FF00";
+  await preservedColor.onchange();
+  assert.equal(requests[0].body.brightness, 3);
+  requests.length = 0;
+  element("brightness").value = "1";
+  await element("brightness").onchange();
+  assert.equal(requests[0].body.brightness, 1);
+  requests.length = 0;
+  element("brightnessRange").value = "100";
+  await element("brightnessRange").oninput();
+  assert.equal(requests[0].body.brightness, 100);
+  requests.length = 0;
+  config.minimum_brightness = 20;
+  config.calibrated_ceiling = 80;
+  assert.equal(vm.runInContext("currentLivePayload({strict:true}).brightness", context), 100);
+  config.minimum_brightness = 2;
+  config.calibrated_ceiling = 100;
+  status.brightness = 20;
+  status.animation = savedAnimation;
+  vm.runInContext("liveDirtyUntil = 0", context);
+  await vm.runInContext("refresh(true)", context);
+  requests.length = 0;
+
   // Solid accepts and preserves Speed even though its color does not change.
   element("animationSpeedRange").value = "73";
   await element("animationSpeedRange").oninput();
@@ -237,7 +271,7 @@ function findEnumInputs(key) {
 
   // Live color text input takes effect immediately and normalizes color
   element("brightness").value = "100";
-  element("brightness").min = "2";
+  element("brightness").min = "1";
   element("brightness").max = "100";
   const colorInput = findParamInput("color");
   assert(colorInput);
@@ -258,7 +292,7 @@ function findEnumInputs(key) {
   element("brightness").value = "150";
   await element("brightness").onchange();
   assert.equal(requests.length, 1);
-  assert(element("liveError").textContent.includes("calibrated ceiling"));
+  assert(element("liveError").textContent.includes("between 1 and 100"));
   assert.equal(element("liveError").hidden, false);
   assert.equal(element("notice").attrs.role, "alert");
   assert.equal(element("toast").dataset.tone, "error");

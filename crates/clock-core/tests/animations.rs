@@ -354,8 +354,7 @@ fn every_registered_animation_obeys_safety_mask_fault_and_nonblack_invariants() 
             for time in [Some((12, 0)), Some((1, 5)), Some((9, 59)), Some((11, 48))] {
                 for fault in [false, true] {
                     let mask = render::display_mask(&cfg, time, fault).unwrap();
-                    for brightness in [MIN_BRIGHTNESS, 10, cfg.calibrated_ceiling, 255] {
-                        let effective_b = brightness.min(cfg.calibrated_ceiling);
+                    for (brightness, effective_b) in [(MIN_BRIGHTNESS, 2), (10, 9), (80, 64), (100, 80), (255, 80)] {
                         let expected_fault = Color::new(
                             ((u16::from(FAULT_ORANGE.r) * u16::from(effective_b)) / 255) as u8,
                             ((u16::from(FAULT_ORANGE.g) * u16::from(effective_b)) / 255) as u8,

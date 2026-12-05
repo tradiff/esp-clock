@@ -8,9 +8,10 @@ the actual Device and set `calibration_confirmed` only after calibration.
 
 `render::display_mask` and `render::render` return fresh
 buffers. Invalid configuration, invalid time, or unsafe requested settings fail
-off. RGB colors must have a channel at 255. Brightness is an integer in
-`2..=calibrated_ceiling`: the minimum of 2 also keeps the green channel of
-fault orange (`#FF8000`) nonzero after integer truncation. Built-in Animations
+off. RGB colors must have a channel at 255. Brightness is an integer from 1 to
+100; rendering maps it to the configured raw minimum and calibrated ceiling.
+The raw minimum is at least 2, keeping the green channel of fault orange
+(`#FF8000`) nonzero after integer truncation. Built-in Animations
 live under `animation` behind a shared `Animation` trait and static
 `ANIMATIONS` registry, consuming physical `(x, y)` and digit/segment/glyph
 geometry from `geometry::DisplayGeometry`. Unknown-time startup uses the

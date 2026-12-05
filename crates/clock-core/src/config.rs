@@ -10,7 +10,9 @@ pub const MAX_PRESETS: usize = 32;
 pub const MAX_RULES: usize = 128;
 pub const MAX_RANGES_PER_GROUP: usize = 32;
 pub const MAX_NAME_BYTES: usize = 64;
-pub const MIN_BRIGHTNESS: u8 = 2;
+pub const MIN_BRIGHTNESS: u8 = 1;
+pub const MAX_BRIGHTNESS: u8 = 100;
+pub const MIN_RAW_BRIGHTNESS: u8 = 2;
 pub const DEFAULT_DATA_PIN: u8 = 17;
 pub const DEFAULT_STRIP_TYPE: StripType = StripType::Ws2812;
 pub const DEFAULT_COLOR_ORDER: ColorOrder = ColorOrder::Grb;
@@ -190,6 +192,7 @@ pub struct Config {
     /// Set only after measuring a safe worst-case ceiling on the actual Device.
     pub calibration_confirmed: bool,
     pub calibrated_ceiling: u8,
+    /// Minimum safe raw Pixel intensity, independent of the 1–100 Brightness scale.
     pub minimum_brightness: u8,
     pub startup_brightness: u8,
     pub default_brightness: u8,
@@ -261,8 +264,8 @@ impl Config {
     }
 
     pub fn validate_settings(&self, brightness: u8, animation: &AnimationConfig) -> Result<()> {
-        if brightness < self.minimum_brightness || brightness > self.calibrated_ceiling {
-            return Err("brightness outside calibrated bounds".into());
+        if !(MIN_BRIGHTNESS..=MAX_BRIGHTNESS).contains(&brightness) {
+            return Err("brightness must be between 1 and 100".into());
         }
         animation.validate()
     }
@@ -294,7 +297,7 @@ impl Config {
             return Err("invalid identity or timezone".into());
         }
         if !self.calibration_confirmed
-            || self.minimum_brightness < MIN_BRIGHTNESS
+            || self.minimum_brightness < MIN_RAW_BRIGHTNESS
             || self.calibrated_ceiling < self.minimum_brightness
         {
             return Err("brightness calibration not confirmed or invalid".into());

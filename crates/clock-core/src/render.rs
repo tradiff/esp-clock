@@ -2,7 +2,10 @@ use crate::animation::{
     normalize_color, startup_animation, Animation, AnimationConfig, FrameContext, ResolvedParams,
     STARTUP_ANIMATION_ID, STARTUP_SPEED,
 };
-use crate::config::{Color, Config, PixelRange, ValidatedConfig, MIN_BRIGHTNESS};
+use crate::config::{
+    Color, Config, PixelRange, ValidatedConfig, MAX_BRIGHTNESS, MIN_BRIGHTNESS,
+    MIN_RAW_BRIGHTNESS,
+};
 use crate::geometry::{DigitGlyph, DisplayGeometry};
 use crate::schedule::Selection;
 
@@ -125,11 +128,11 @@ const fn scale(color: Color, brightness: u8) -> Color {
 }
 
 const _: () = {
-    assert!(scale(FAULT_ORANGE, MIN_BRIGHTNESS).g > 0);
-    assert!(scale(FAULT_ORANGE, MIN_BRIGHTNESS - 1).g == 0);
+    assert!(scale(FAULT_ORANGE, MIN_RAW_BRIGHTNESS).g > 0);
+    assert!(scale(FAULT_ORANGE, MIN_RAW_BRIGHTNESS - 1).g == 0);
 };
 
-/// Invalid inputs fail off. A requested brightness above the ceiling is clamped.
+/// Invalid inputs fail off. Brightness above 100 is clamped.
 /// Unknown time always uses startup brightness and the startup color_loop animation.
 pub fn render(
     config: &Config,
@@ -194,14 +197,18 @@ fn render_with_buffers(
     if !fill_display_mask(config, time, fault, mask, &mut glyphs) {
         return;
     }
-    let brightness = if time.is_none() {
+    let level = if time.is_none() {
         config.startup_brightness
     } else {
-        if brightness < config.minimum_brightness {
-            return;
-        }
-        brightness.min(config.calibrated_ceiling)
+        brightness
     };
+    if level < MIN_BRIGHTNESS {
+        return;
+    }
+    let level = level.min(MAX_BRIGHTNESS);
+    let span = u16::from(config.calibrated_ceiling - config.minimum_brightness);
+    let brightness = config.minimum_brightness
+        + ((u16::from(level - MIN_BRIGHTNESS) * span + 49) / 99) as u8;
     let colon_lit = time.is_some() || fault;
     let ctx = FrameContext {
         geometry,

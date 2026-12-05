@@ -74,6 +74,10 @@ let previewLastTs = null;
 let previewPhase = 0;
 let previewAnimId = null;
 
+function brightnessText(level) {
+  return Number.isInteger(level) && level >= 1 && level <= 100 ? String(level) : "—";
+}
+
 function setAttr(el, name, value) {
   if (!el) return;
   if (typeof el.setAttribute === "function") el.setAttribute(name, value);
@@ -590,17 +594,20 @@ function currentLivePayload({ strict = false, syncColor = true } = {}) {
     if (strict) throw Error("Enter a Brightness value");
     return null;
   }
-  const min = Number(bEl.min || config?.minimum_brightness || 2);
-  const max = Number(bEl.max || config?.calibrated_ceiling || 255);
-  const brightness = Number(bEl.value);
-  if (!Number.isInteger(brightness)) {
+  const level = Number(bEl.value);
+  if (!Number.isInteger(level)) {
     if (strict) throw Error("Enter a valid integer Brightness");
     return null;
   }
-  if (brightness < min || brightness > max) {
-    if (strict) throw Error(`Brightness must be between ${min} and ${max} (calibrated ceiling)`);
+  if (level < 1 || level > 100) {
+    if (strict) throw Error("Brightness must be between 1 and 100");
     return null;
   }
+  if (!config) {
+    if (strict) throw Error("No valid Brightness calibration loaded");
+    return null;
+  }
+  const brightness = level;
 
   const animId = $("animationId")?.value || animationCatalog[0]?.id || "solid";
   const def = findAnimationDef(animId);
@@ -845,10 +852,8 @@ function previewState() {
   const configured = status.display?.configured !== false;
   const fault = anyFault(status);
   const local = status.local_time;
-  const ceiling = config?.calibrated_ceiling || 255;
-
   let animation = status.animation || null;
-  let brightness = status.brightness ?? config?.startup_brightness ?? config?.minimum_brightness ?? 2;
+  let brightness = status.brightness ?? config?.startup_brightness ?? 1;
   if (isLiveBusy() && local) {
     try {
       const draft = currentLivePayload({ strict: false, syncColor: false });
@@ -859,7 +864,7 @@ function previewState() {
     } catch (_) {}
   }
   const effectiveAnimation = local ? (animation || config?.default_animation || STARTUP_ANIMATION) : STARTUP_ANIMATION;
-  return { configured, fault, local, ceiling, brightness, animation: effectiveAnimation };
+  return { configured, fault, local, brightness, animation: effectiveAnimation };
 }
 
 function paintClockPreview(phase) {
@@ -867,8 +872,8 @@ function paintClockPreview(phase) {
   const ps = previewState();
   if (!svg || !ps) return;
 
-  const { configured, fault, local, ceiling, brightness, animation } = ps;
-  const ratio = Math.max(0, Math.min(1, brightness / Math.max(1, ceiling)));
+  const { configured, fault, local, brightness, animation } = ps;
+  const ratio = Math.max(0, Math.min(1, brightness / 100));
   const visualOpacity = configured ? (0.16 + 0.84 * Math.sqrt(ratio)).toFixed(2) : "0";
   const fallbackColor = firstColorParam(animation) || "#F0A448";
   const gamma = config?.strip?.color_gamma_tenths ?? 28;
@@ -1103,11 +1108,11 @@ function renderStatus(status) {
   if (out) {
     out.replaceChildren();
     const active = status.brightness === null ? "Startup" : status.active_preset || "Ad-hoc";
-    const brightnessText = status.brightness === null ? "Startup" : String(status.brightness);
+    const brightnessValue = status.brightness === null ? "Startup" : brightnessText(status.brightness);
     addMetric(out, "Active Preset", active, {
       sub: status.schedule?.override ? "Override active" : status.schedule?.rule_count ? "From Schedule" : null
     });
-    addMetric(out, "Brightness", brightnessText);
+    addMetric(out, "Brightness", brightnessValue);
     const swatch = firstColorParam(status.animation);
     addMetric(out, "Animation", animationText(status.animation), {
       swatch,
@@ -1153,8 +1158,8 @@ function renderStatus(status) {
         details,
         "Calibration",
         config.calibration_confirmed
-          ? `Confirmed · ceiling ${config.calibrated_ceiling} (min ${config.minimum_brightness})`
-          : `Uncalibrated (ceiling ${config.calibrated_ceiling})`
+          ? `Confirmed · raw ceiling ${config.calibrated_ceiling} (raw minimum ${config.minimum_brightness})`
+          : `Uncalibrated (raw ceiling ${config.calibrated_ceiling})`
       );
     }
   }
@@ -1181,7 +1186,7 @@ function renderStatus(status) {
       calBadge.textContent = "No valid config";
       calBadge.className = "pill pill-danger";
     } else if (config.calibration_confirmed) {
-      calBadge.textContent = `Calibrated · ceiling ${config.calibrated_ceiling}`;
+      calBadge.textContent = `Calibrated · raw ceiling ${config.calibrated_ceiling}`;
       calBadge.className = "pill pill-ok";
     } else {
       calBadge.textContent = "Uncalibrated";
@@ -1346,8 +1351,6 @@ function renderConfig(status) {
     return;
   }
 
-  brightnessControl?.setBounds(config.minimum_brightness, config.calibrated_ceiling);
-
   const locked = writesLocked(status);
   const presetOptions = config.presets.map(p => [p.name, p.name]);
   replaceOptions($("rulePreset"), presetOptions, "");
@@ -1375,7 +1378,7 @@ function renderConfig(status) {
         if (isActive) appendTo(title, makePill("Active", "ok"));
         if (isDefault) appendTo(title, makePill("Default", "neutral"));
 
-        const meta = makeEl("div", "item-meta", `${animationText(preset.animation)} · Brightness ${preset.brightness} / ${config.calibrated_ceiling}`);
+        const meta = makeEl("div", "item-meta", `${animationText(preset.animation)} · Brightness ${brightnessText(preset.brightness)}`);
         appendTo(info, title, meta);
         appendTo(main, chip, info);
 
@@ -1437,7 +1440,7 @@ function renderConfig(status) {
         const info = makeEl("div", "item-info");
         appendTo(info, makeEl("div", "item-title", rule.preset));
         if (matched) {
-          appendTo(info, makeEl("div", "item-meta", `Brightness ${matched.brightness} · ${animationText(matched.animation)}`));
+          appendTo(info, makeEl("div", "item-meta", `Brightness ${brightnessText(matched.brightness)} · ${animationText(matched.animation)}`));
         }
         appendTo(main, info);
 
@@ -1524,8 +1527,8 @@ async function refresh(forceConfig = false) {
         syncAnimationForm(targetAnim);
       }
       if (config) {
-        const b = status.brightness ?? config.default_brightness ?? config.minimum_brightness;
-        brightnessControl?.setValue(b);
+        const brightness = status.brightness ?? config.default_brightness ?? 1;
+        brightnessControl?.setValue(brightness);
       }
     } else if (!renderedFormAnimId && animationCatalog.length) {
       renderAnimationOptions();
@@ -1614,7 +1617,7 @@ async function importConfig() {
   }
 
   const calText = parsed.calibration_confirmed
-    ? `Confirmed (ceiling ${parsed.calibrated_ceiling}, min ${parsed.minimum_brightness})`
+    ? `Confirmed (raw ceiling ${parsed.calibrated_ceiling}, raw minimum ${parsed.minimum_brightness})`
     : "NOT CONFIRMED — Device will keep Pixel output disabled";
   const summary = [
     `Hostname:     ${parsed.hostname ?? "(missing)"}`,
@@ -1763,8 +1766,9 @@ if ($("resume")) {
 brightnessControl = wireRangeSlider({
   range: $("brightnessRange"),
   number: $("brightness"),
-  valueText: val => `${val} of ${config?.calibrated_ceiling ?? 255} ceiling`
+  valueText: val => `${val} of 100`
 });
+brightnessControl.setBounds(1, 100);
 
 speedControl = wireRangeSlider({
   range: $("animationSpeedRange"),

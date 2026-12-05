@@ -37,7 +37,7 @@ Distinct from **Animation** and out of scope for this firmware.
 
 **Brightness**:
 The numerical intensity applied to the **Display mask**, independent of **Animation**.
-Values represent a raw numeric scale rather than equal perceived luminance across hues.
+Values run from 1 to 100 across the **Device**'s calibrated range, rather than representing equal perceived luminance across hues.
 
 **Fault color override**:
 A steady orange color on the colon indicating an active fault, taking precedence over **Animation** while obeying **Brightness**.

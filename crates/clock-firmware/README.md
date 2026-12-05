@@ -15,6 +15,12 @@ color correction; appearance through the diffuser does not establish wire values
 Pixel output uses Espressif's WS2812 SPI-DMA backend on SPI2 and the configured
 data pin (GPIO17 by default). Unchanged frames are not retransmitted.
 
+Brightness in configuration, HTTP JSON, and the admin UI is 1–100. It maps to
+the configured raw minimum and calibrated ceiling when rendering.
+Earlier raw-scale values are not converted: values above 100 invalidate the
+configuration, and other values now have a different meaning. Reconfigure
+Brightness before upgrading or downgrading to firmware using the other scale.
+
 ## HTTP
 
 JSON requests require `Content-Type: application/json`, a nonzero

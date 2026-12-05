@@ -91,6 +91,44 @@ fn mst(y: i32, m: u32, d: u32, h: u32, min: u32) -> i64 {
 }
 
 #[test]
+fn live_and_saved_brightness_use_one_to_one_hundred() {
+    let mut store = FakeStore::default();
+    let mut state = DeviceState::load(Some(&store));
+    let mut cfg = config();
+    cfg.minimum_brightness = 20;
+    cfg.calibrated_ceiling = 80;
+    let now = utc(2026, 1, 15, 20, 0);
+    state.replace_config(&mut store, cfg, Some(now), true).unwrap();
+
+    state.apply_live(
+        None,
+        LiveCommand::AdHoc { brightness: 1, animation: color(255, 0, 0) },
+        Duration::from_secs(1),
+        true,
+    ).unwrap();
+    assert_eq!(state.selection().unwrap().brightness, 1);
+    for invalid in [0, 101, 255] {
+        assert!(state.apply_live(
+            None,
+            LiveCommand::AdHoc { brightness: invalid, animation: color(255, 0, 0) },
+            Duration::from_secs(2),
+            true,
+        ).is_err());
+        assert_eq!(state.selection().unwrap().brightness, 1);
+    }
+    state.apply_live(
+        Some(&mut store),
+        LiveCommand::SaveToPreset { name: "Low".into(), overwrite: false },
+        Duration::from_secs(3),
+        true,
+    ).unwrap();
+    let mut rebooted = DeviceState::load(Some(&store));
+    rebooted.update_time(Some(now));
+    assert_eq!(rebooted.config().unwrap().preset("Low").unwrap().brightness, 1);
+    assert_eq!(rebooted.selection().unwrap().brightness, 1);
+}
+
+#[test]
 fn interrupted_rename_and_failed_config_write_preserve_recoverable_state() {
     let mut store = FakeStore::default();
     let mut state = DeviceState::load(Some(&store));
