@@ -1,5 +1,6 @@
+use clock_core::animation::AnimationConfig;
 use clock_core::config::{
-    Animation, Color, Config, LastLiveState, PixelRange, Preset, ScheduleRule, MAX_JSON_BYTES,
+    Color, Config, LastLiveState, PixelRange, Preset, ScheduleRule, MAX_JSON_BYTES,
 };
 use clock_core::{profiles, render};
 
@@ -9,10 +10,8 @@ fn calibrated(mut config: Config) -> Config {
     config
 }
 
-fn red() -> Animation {
-    Animation::Solid {
-        color: Color::new(255, 0, 0),
-    }
+fn red() -> AnimationConfig {
+    AnimationConfig::solid(Color::new(255, 0, 0))
 }
 fn preset(name: &str) -> Preset {
     Preset {
@@ -81,7 +80,8 @@ fn exact_segment_wiring_matches_reference_for_both_devices() {
                 *segment,
                 &[PixelRange {
                     start: pixel,
-                    end: pixel
+                    end: pixel,
+                    reversed: false,
                 }]
             );
         }
@@ -126,24 +126,41 @@ fn exact_segment_wiring_matches_reference_for_both_devices() {
     ];
     for (digit, expected) in profiles::living_room().strip.digits.iter().zip(living) {
         for (segment, pairs) in digit.segments().iter().zip(expected) {
-            let expected = pairs.map(|(start, end)| PixelRange { start, end });
+            let expected = pairs.map(|(start, end)| PixelRange {
+                start,
+                end,
+                reversed: false,
+            });
             assert_eq!(*segment, expected);
         }
     }
     assert_eq!(
         profiles::bedroom().strip.colon,
         vec![
-            PixelRange { start: 10, end: 10 },
-            PixelRange { start: 27, end: 27 }
+            PixelRange {
+                start: 10,
+                end: 10,
+                reversed: false,
+            },
+            PixelRange {
+                start: 27,
+                end: 27,
+                reversed: false,
+            }
         ]
     );
     assert_eq!(
         profiles::living_room().strip.colon,
         vec![
-            PixelRange { start: 60, end: 65 },
+            PixelRange {
+                start: 60,
+                end: 65,
+                reversed: false,
+            },
             PixelRange {
                 start: 186,
-                end: 191
+                end: 191,
+                reversed: false,
             }
         ]
     );
@@ -207,7 +224,7 @@ fn all_digits_12_hour_conversion_and_spares() {
 fn startup_animation_fault_and_ceiling_are_safe() {
     let config = calibrated(profiles::bedroom());
     let first = render::render(&config, None, 100, &red(), 0, false);
-    let later = render::render(&config, None, 100, &red(), 768, false);
+    let later = render::render(&config, None, 100, &red(), 100_000, false);
     let mask = render::display_mask(&config, None, false).unwrap();
     assert_eq!(mask.iter().filter(|b| **b).count(), 4);
     assert!(first
@@ -239,9 +256,7 @@ fn startup_animation_fault_and_ceiling_are_safe() {
     assert!(render::render(&config, Some((10, 0)), 0, &red(), 0, false)
         .iter()
         .all(|p| *p == render::OFF));
-    let green = Animation::Solid {
-        color: Color::new(0, 255, 0),
-    };
+    let green = AnimationConfig::solid(Color::new(0, 255, 0));
     let red_frame = render::render(&config, Some((11, 0)), 10, &red(), 0, false);
     let green_frame = render::render(&config, Some((11, 0)), 10, &green, 0, false);
     assert!(red_frame
@@ -260,7 +275,7 @@ fn normalized_colors_and_every_valid_brightness_stay_nonblack() {
             Color::new(0, 255, n),
             Color::new(n, 0, 255),
         ] {
-            let animation = Animation::Solid { color };
+            let animation = AnimationConfig::solid(color);
             for brightness in 2..=255 {
                 let frame =
                     render::render(&config, Some((11, 11)), brightness, &animation, 0, false);
@@ -290,7 +305,7 @@ fn primary_and_white_channel_values_are_exact_after_gamma_and_brightness() {
                 Color::new(0, 0, 255),
                 Color::new(255, 255, 255),
             ] {
-                let animation = Animation::Solid { color };
+                let animation = AnimationConfig::solid(color);
                 let frame =
                     render::render(&config, Some((12, 0)), brightness, &animation, 0, false);
                 let expected = Color::new(
@@ -315,9 +330,7 @@ fn solid_gamma_is_uniform_across_digits_and_preserves_fault_and_spare_pixels() {
     ] {
         assert_eq!(config.strip.color_gamma_tenths, 28);
         config.calibrated_ceiling = 255;
-        let animation = Animation::Solid {
-            color: Color::new(102, 128, 255),
-        };
+        let animation = AnimationConfig::solid(Color::new(102, 128, 255));
         for (gamma, brightness, expected, fault_color) in [
             (10, 64, Color::new(25, 32, 64), Color::new(64, 32, 0)),
             (28, 128, Color::new(10, 18, 128), Color::new(128, 64, 0)),
@@ -361,7 +374,11 @@ fn layout_bounds_overlap_missing_and_resource_limits_rejected() {
             .iter()
             .all(|p| *p == render::OFF));
         let mut invalid = config.clone();
-        invalid.strip.digits[0].a[0] = PixelRange { start: 4, end: 3 };
+        invalid.strip.digits[0].a[0] = PixelRange {
+            start: 4,
+            end: 3,
+            reversed: false,
+        };
         assert!(invalid.validate().is_err());
         let mut invalid = config.clone();
         invalid.strip.colon = invalid.strip.digits[0].a.clone();
@@ -370,7 +387,14 @@ fn layout_bounds_overlap_missing_and_resource_limits_rejected() {
         invalid.strip.digits[0].g.clear();
         assert!(invalid.validate().is_err());
         let mut invalid = config;
-        invalid.strip.colon = vec![PixelRange { start: 0, end: 0 }; 33];
+        invalid.strip.colon = vec![
+            PixelRange {
+                start: 0,
+                end: 0,
+                reversed: false,
+            };
+            33
+        ];
         assert!(invalid.validate().is_err());
     }
 }
@@ -407,9 +431,7 @@ fn json_roundtrip_limits_redaction_and_invalid_fields() {
     assert!(Config::from_json(b"{").is_err());
     assert!(Config::from_json(&vec![b' '; MAX_JSON_BYTES + 1]).is_err());
     let mut invalid = config.clone();
-    invalid.default_animation = Animation::Solid {
-        color: Color::new(254, 0, 0),
-    };
+    invalid.default_animation = AnimationConfig::solid(Color::new(254, 0, 0));
     assert!(invalid.validate().is_err());
     invalid.default_animation = red();
     invalid.minimum_brightness = 0;
@@ -492,7 +514,7 @@ fn live_state_json_requires_exact_fields_and_valid_settings() {
     config.put_preset(preset("Red"), false).unwrap();
     for json in [
         r#"{"preset":"Red"}"#,
-        r##"{"preset":null,"brightness":2,"animation":{"type":"solid","color":"#FF0000"}}"##,
+        r##"{"preset":null,"brightness":2,"animation":{"id":"solid","speed":50,"params":{"color":"#FF0000"}}}"##,
     ] {
         let state = LastLiveState::from_json(json.as_bytes(), &config).unwrap();
         assert_eq!(
@@ -505,9 +527,9 @@ fn live_state_json_requires_exact_fields_and_valid_settings() {
         r#"{"preset":"Red","extra":true}"#,
         r#"{"preset":"Red","preset":"Red"}"#,
         r#"{"preset":"Red","brightness":null}"#,
-        r##"{"brightness":2,"animation":{"type":"solid","color":"#FF0000"}}"##,
-        r##"{"preset":null,"brightness":0,"animation":{"type":"solid","color":"#FF0000"}}"##,
-        r##"{"preset":null,"brightness":2,"animation":{"type":"solid","color":"#010000"}}"##,
+        r##"{"brightness":2,"animation":{"id":"solid","speed":50,"params":{"color":"#FF0000"}}}"##,
+        r##"{"preset":null,"brightness":0,"animation":{"id":"solid","speed":50,"params":{"color":"#FF0000"}}}"##,
+        r##"{"preset":null,"brightness":2,"animation":{"id":"solid","speed":50,"params":{"color":"#010000"}}}"##,
     ] {
         assert!(
             LastLiveState::from_json(json.as_bytes(), &config).is_err(),

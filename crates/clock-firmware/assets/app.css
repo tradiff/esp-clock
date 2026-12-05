@@ -223,7 +223,7 @@ h2 {
 
 .seg {
   fill: #101318;
-  transition: fill 160ms ease-out, opacity 160ms ease-out;
+  transition: opacity 160ms ease-out;
 }
 
 .seg-on {
@@ -523,57 +523,131 @@ input[type="range"] {
   cursor: pointer;
 }
 
-/* Color picker & swatches */
-.color-controls {
+/* Animation parameters & inline Save as Preset */
+.param-list {
   display: grid;
-  gap: 0.85rem;
-}
-
-.color-pair {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-input[type="color"] {
-  width: 48px;
-  height: 44px;
-  padding: 3px;
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
+  gap: 0.7rem;
+  padding: 0.85rem;
+  background: #13161b;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+
+.param-head {
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.param-grid {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.param-row {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.enum-field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.enum-field legend {
+  padding: 0;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.enum-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.enum-option {
+  position: relative;
+  flex: 1 1 4rem;
   cursor: pointer;
 }
 
-.swatches {
+.enum-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.enum-option span {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.enum-option input:checked + span {
+  border-color: var(--accent);
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.enum-option input:focus-visible + span {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.enum-option:hover span {
+  border-color: var(--accent-strong);
+}
+
+.param-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.param-input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mono-input {
+  font-family: var(--font-mono);
+}
+
+.save-inline {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.8rem;
+  background: #13161b;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.save-inline-row {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
-}
-
-.swatch {
-  display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  min-height: 40px;
-  padding: 0.4rem 0.72rem;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 0.86rem;
-  color: var(--text);
-  cursor: pointer;
-  transition: background 150ms ease-out, border-color 150ms ease-out;
 }
 
-.swatch:hover {
-  background: var(--surface-3);
-  border-color: var(--border-strong);
+.save-inline-row input {
+  flex: 1 1 180px;
+  min-width: 0;
 }
 
-.swatch[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--surface-3);
+.swatch-multi {
+  background: conic-gradient(#ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
 }
 
 .dot {
@@ -727,7 +801,7 @@ button:disabled {
   font-size: 0.8rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .item-actions {

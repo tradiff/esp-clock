@@ -23,6 +23,8 @@ JSON requests require `Content-Type: application/json`, a nonzero
 `{"ok":true}` unless noted otherwise. No endpoint enables CORS.
 
 - `GET /`, `/app.css`, `/app.js`: embedded dark-only administration UI.
+- `GET /api/animations`: JSON array describing every registered Animation (`id`,
+  `name`, and typed `params` with defaults, integer bounds, or enum options).
 - `GET /api/status`: JSON object with `hostname`, `utc` (Unix seconds or null),
   `local_time` (`HH:MM` or null), `time_source` (`ntp`, `retained`, or
   `untrustworthy`), `last_ntp_age_seconds` (integer or null), `ntp_succeeded`,
@@ -46,11 +48,11 @@ JSON requests require `Content-Type: application/json`, a nonzero
   measured ceiling is set and calibration is confirmed.
 - `POST /api/live`: maximum 2048 bytes. Choose one of:
   - `{"action":"select_preset","preset":"Name"}`
-  - `{"action":"ad_hoc","brightness":2,"animation":{"type":"solid","color":"#FF0000"}}`
+  - `{"action":"ad_hoc","brightness":2,"animation":{"id":"solid","speed":50,"params":{"color":"#FF0000"}}}`
   - `{"action":"resume_schedule"}`
   - `{"action":"save_to_preset","name":"Name","overwrite":false}`
 - `POST /api/presets`: maximum 2048 bytes. Choose one of:
-  - `{"action":"put","preset":{"name":"Name","brightness":2,"animation":{"type":"solid","color":"#FF0000"}},"overwrite":false}`
+  - `{"action":"put","preset":{"name":"Name","brightness":2,"animation":{"id":"solid","speed":50,"params":{"color":"#FF0000"}}},"overwrite":false}`
   - `{"action":"rename","old":"Old name","new":"New name"}`
   - `{"action":"delete","name":"Name"}`
   Names are JSON values, never path components. A Preset referenced by the

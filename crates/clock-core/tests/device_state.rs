@@ -1,5 +1,6 @@
 use chrono::NaiveDate;
-use clock_core::config::{Animation, Color, Config, Preset, ScheduleRule};
+use clock_core::animation::AnimationConfig;
+use clock_core::config::{Color, Config, Preset, ScheduleRule};
 use clock_core::device_state::{
     save_live_state, BlobError, BlobKey, BlobStore, DeviceState, LiveCommand, PresetCommand,
 };
@@ -53,10 +54,8 @@ impl BlobStore for FakeStore {
     }
 }
 
-fn color(r: u8, g: u8, b: u8) -> Animation {
-    Animation::Solid {
-        color: Color::new(r, g, b),
-    }
+fn color(r: u8, g: u8, b: u8) -> AnimationConfig {
+    AnimationConfig::solid(Color::new(r, g, b))
 }
 
 fn config() -> Config {
@@ -272,14 +271,14 @@ fn save_to_preset_persists_live_state_and_renderer_gates_unchanged_frames() {
             false
         )
         .is_some());
-    renderer.commit(epoch, Some((12, 34)), rebooted.selection(), false);
+    renderer.commit();
     assert!(renderer
         .next_frame(
             validated,
             epoch,
             Some((12, 34)),
             rebooted.selection(),
-            1,
+            40,
             false
         )
         .is_none());
@@ -289,7 +288,7 @@ fn save_to_preset_persists_live_state_and_renderer_gates_unchanged_frames() {
             epoch,
             Some((12, 35)),
             rebooted.selection(),
-            2,
+            40,
             false
         )
         .is_some());
@@ -300,7 +299,7 @@ fn save_to_preset_persists_live_state_and_renderer_gates_unchanged_frames() {
             epoch,
             Some((12, 34)),
             rebooted.selection(),
-            3,
+            40,
             false
         )
         .is_some());

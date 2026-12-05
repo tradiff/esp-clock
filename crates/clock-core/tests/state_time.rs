@@ -1,6 +1,7 @@
 use chrono::NaiveDate;
+use clock_core::animation::AnimationConfig;
 use clock_core::config::{
-    Animation, Color, Config, LastLiveState, LiveStateWriter, Preset, ScheduleRule,
+    Color, Config, LastLiveState, LiveStateWriter, Preset, ScheduleRule,
 };
 use clock_core::fault::{FaultTracker, TimeSource};
 use clock_core::profiles;
@@ -8,10 +9,8 @@ use clock_core::schedule::{scheduled_rule, Controller};
 use clock_core::time::{mountain_from_utc, mountain_rule_occurrences, next_mountain_boundary};
 use std::time::Duration;
 
-fn color(r: u8, g: u8, b: u8) -> Animation {
-    Animation::Solid {
-        color: Color::new(r, g, b),
-    }
+fn color(r: u8, g: u8, b: u8) -> AnimationConfig {
+    AnimationConfig::solid(Color::new(r, g, b))
 }
 fn config() -> Config {
     let mut config = profiles::bedroom();

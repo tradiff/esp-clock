@@ -1,6 +1,6 @@
+use crate::animation::AnimationConfig;
 use crate::config::{
-    Animation, Config, LastLiveState, Preset, Result, ScheduleRule, ValidatedConfig,
-    DEFAULT_TIMEZONE,
+    Config, LastLiveState, Preset, Result, ScheduleRule, ValidatedConfig, DEFAULT_TIMEZONE,
 };
 use crate::time::{mountain_from_utc, next_mountain_boundary};
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub struct Selection {
     pub active_preset: Option<String>,
     pub brightness: u8,
-    pub animation: Animation,
+    pub animation: AnimationConfig,
 }
 
 impl Selection {
@@ -207,7 +207,7 @@ impl Controller {
         Ok(())
     }
 
-    pub fn set_ad_hoc(&mut self, brightness: u8, animation: Animation) -> Result<()> {
+    pub fn set_ad_hoc(&mut self, brightness: u8, animation: AnimationConfig) -> Result<()> {
         self.config.validate_settings(brightness, &animation)?;
         self.start_override()?;
         self.selection = Some(Selection {

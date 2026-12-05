@@ -48,27 +48,34 @@
             </div>
 
             <div class="field-block">
-              <div class="color-controls">
-                <div class="color-picker-wrap">
-                  <label for="color">Animation color</label>
-                  <span class="color-pair">
-                    <input id="color" type="color" value="#ff0000">
-                    <input id="colorHex" class="hex-input" type="text" value="#FF0000" maxlength="7" size="8" spellcheck="false" pattern="#[0-9A-Fa-f]{6}" aria-label="Animation color hex">
-                  </span>
-                </div>
-                <div class="swatches-wrap">
-                  <span class="field-label">Quick colors</span>
-                  <div class="swatches" role="group" aria-label="Quick colors">
-                    <button type="button" class="swatch" data-color="#FF0000"><span class="dot" style="--swatch:#FF0000" aria-hidden="true"></span>Red</button>
-                    <button type="button" class="swatch" data-color="#FF8000"><span class="dot" style="--swatch:#FF8000" aria-hidden="true"></span>Orange</button>
-                    <button type="button" class="swatch" data-color="#00FF00"><span class="dot" style="--swatch:#00FF00" aria-hidden="true"></span>Green</button>
-                    <button type="button" class="swatch" data-color="#0000FF"><span class="dot" style="--swatch:#0000FF" aria-hidden="true"></span>Blue</button>
-                    <button type="button" class="swatch" data-color="#6600FF"><span class="dot" style="--swatch:#6600FF" aria-hidden="true"></span>Purple</button>
-                    <button type="button" class="swatch" data-color="#FFFFFF"><span class="dot" style="--swatch:#FFFFFF" aria-hidden="true"></span>White</button>
-                  </div>
-                </div>
+              <label for="animationId">Animation</label>
+              <select id="animationId"></select>
+            </div>
+
+            <div id="speedBlock" class="field-block">
+              <label for="animationSpeedRange">Speed (1–100)</label>
+              <div class="slider-row">
+                <input id="animationSpeedRange" type="range" min="1" max="100" value="50" aria-valuetext="50">
+                <label class="sr-only" for="animationSpeed">Speed value</label>
+                <input id="animationSpeed" class="num-input" type="number" min="1" max="100" value="50" inputmode="numeric">
               </div>
             </div>
+
+            <div id="animationParamsWrap" class="param-list" hidden>
+              <div class="param-head">Parameters</div>
+              <div id="animationParams" class="param-grid"></div>
+            </div>
+
+            <p id="liveError" class="inline-error" role="alert" hidden></p>
+
+            <form id="saveInlineForm" class="save-inline" hidden>
+              <label for="saveName">Save current Brightness and Animation as Preset</label>
+              <div class="save-inline-row">
+                <input id="saveName" type="text" maxlength="64" placeholder="Preset name (new or existing)" required>
+                <button type="submit" id="savePreset" class="btn-primary btn-sm">Save</button>
+                <button type="button" id="savePresetCancel" class="btn-ghost btn-sm">Cancel</button>
+              </div>
+            </form>
 
             <div class="action-bar divider-top">
               <button type="button" id="openSavePreset" class="btn-primary">Save as Preset</button>
@@ -176,32 +183,6 @@
   <span id="notice" role="status" aria-live="polite"></span>
   <button type="button" id="toastClose" class="toast-close" aria-label="Dismiss message">&times;</button>
 </div>
-
-<dialog id="savePresetDialog" class="dialog">
-  <div class="dialog-body">
-    <div class="section-head dialog-head">
-      <h2>Save as Preset</h2>
-      <span id="saveLiveSummary" class="mono-meta"></span>
-    </div>
-    <p class="prose">Overwrite an existing Preset with the current live Brightness and Animation, or save as a new Preset.</p>
-
-    <div id="saveOverwriteBlock" class="dialog-section" hidden>
-      <span class="field-label">Overwrite existing Preset</span>
-      <div id="savePresetList" class="item-list"></div>
-    </div>
-
-    <form id="saveNewPresetForm" class="stack-form compact-form divider-top">
-      <div class="field-wrap">
-        <label for="saveName">New Preset name</label>
-        <input id="saveName" maxlength="64" placeholder="e.g. Night Red" required>
-      </div>
-      <div class="dialog-actions">
-        <button type="button" id="savePresetCancel" class="btn-ghost">Cancel</button>
-        <button type="submit" id="savePreset" class="btn-primary">Save new Preset</button>
-      </div>
-    </form>
-  </div>
-</dialog>
 
 <dialog id="confirmDialog" class="dialog">
   <form method="dialog" class="dialog-body">

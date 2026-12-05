@@ -1,3 +1,4 @@
+use crate::animation::AnimationConfig;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::io;
 use std::time::Duration;
@@ -56,6 +57,14 @@ impl Color {
     pub fn is_normalized(self) -> bool {
         self.r.max(self.g).max(self.b) == 255
     }
+
+    pub fn parse_hex(value: &str) -> Result<Self> {
+        if value.len() != 7 || !value.starts_with('#') || !value.is_ascii() {
+            return Err("expected #RRGGBB".into());
+        }
+        let n = u32::from_str_radix(&value[1..], 16).map_err(|e| e.to_string())?;
+        Ok(Self::new((n >> 16) as u8, (n >> 8) as u8, n as u8))
+    }
 }
 
 impl Serialize for Color {
@@ -67,26 +76,7 @@ impl Serialize for Color {
 impl<'de> Deserialize<'de> for Color {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
-        if value.len() != 7 || !value.starts_with('#') || !value.is_ascii() {
-            return Err(serde::de::Error::custom("expected #RRGGBB"));
-        }
-        let n = u32::from_str_radix(&value[1..], 16).map_err(serde::de::Error::custom)?;
-        Ok(Self::new((n >> 16) as u8, (n >> 8) as u8, n as u8))
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Animation {
-    Solid { color: Color },
-}
-
-impl Animation {
-    pub fn validate(&self) -> Result<()> {
-        match self {
-            Self::Solid { color } if color.is_normalized() => Ok(()),
-            _ => Err("animation color must have a channel at 255".into()),
-        }
+        Self::parse_hex(&value).map_err(serde::de::Error::custom)
     }
 }
 
@@ -95,6 +85,8 @@ impl Animation {
 pub struct PixelRange {
     pub start: u16,
     pub end: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reversed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,7 +169,7 @@ fn default_timezone() -> String {
 pub struct Preset {
     pub name: String,
     pub brightness: u8,
-    pub animation: Animation,
+    pub animation: AnimationConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,7 +193,7 @@ pub struct Config {
     pub minimum_brightness: u8,
     pub startup_brightness: u8,
     pub default_brightness: u8,
-    pub default_animation: Animation,
+    pub default_animation: AnimationConfig,
     pub default_preset: Option<String>,
     pub presets: Vec<Preset>,
     pub schedule: Vec<ScheduleRule>,
@@ -268,7 +260,7 @@ impl Config {
         self.presets.iter().find(|p| same_name(&p.name, name))
     }
 
-    pub fn validate_settings(&self, brightness: u8, animation: &Animation) -> Result<()> {
+    pub fn validate_settings(&self, brightness: u8, animation: &AnimationConfig) -> Result<()> {
         if brightness < self.minimum_brightness || brightness > self.calibrated_ceiling {
             return Err("brightness outside calibrated bounds".into());
         }
@@ -472,7 +464,7 @@ pub enum LastLiveState {
     AdHoc {
         preset: Option<()>,
         brightness: u8,
-        animation: Animation,
+        animation: AnimationConfig,
     },
 }
 
@@ -489,7 +481,7 @@ impl LastLiveState {
             #[serde(default, deserialize_with = "present")]
             brightness: Option<Option<u8>>,
             #[serde(default, deserialize_with = "present")]
-            animation: Option<Option<Animation>>,
+            animation: Option<Option<AnimationConfig>>,
         }
         fn required_preset<'de, D: Deserializer<'de>>(
             d: D,

@@ -19,9 +19,21 @@ The set of **Pixel** elements required to depict the current time, determined so
 The sole set of illuminated **Pixel** elements (all others stay off): the **Time mask** when time is trustworthy, or the four middle-segment hyphens while awaiting trustworthy time, plus the colon when a fault is active.
 
 **Animation**:
-A static or changing pattern of nonblack colors—including a single solid color—applied to the **Display mask**.
+A built-in static or changing pattern of nonblack colors—including a single solid color—applied to the **Display mask**.
 Controls color only, leaving **Display mask** membership and **Brightness** untouched.
 _Avoid_: Effect
+
+**Parameter**:
+A typed, user-editable input defined by a specific **Animation** (such as a color or integer), distinct from **Brightness** and **Speed**.
+_Avoid_: Variable, option, setting
+
+**Speed**:
+A common numerical pacing setting controlling how fast a changing **Animation** advances over time, separate from **Parameter** values and **Brightness**.
+_Avoid_: Rate, tempo, FPS
+
+**Transition**:
+Visual behavior governing how the **Display mask** changes from one displayed value to the next (for example, changing a digit from `1` to `2`).
+Distinct from **Animation** and out of scope for this firmware.
 
 **Brightness**:
 The numerical intensity applied to the **Display mask**, independent of **Animation**.
@@ -31,7 +43,7 @@ Values represent a raw numeric scale rather than equal perceived luminance acros
 A steady orange color on the colon indicating an active fault, taking precedence over **Animation** while obeying **Brightness**.
 
 **Preset**:
-A saved combination of **Brightness** and **Animation**, uniquely identified by its display name.
+A saved combination of **Brightness** and a configured **Animation** (its **Speed** and **Parameter** values), uniquely identified by its display name.
 A **Device** may have an active **Preset** or none—such as after ad-hoc **Brightness** or **Animation** changes, or when none are defined.
 _Avoid_: Appearance, mode
 

@@ -10,9 +10,13 @@ the actual Device and set `calibration_confirmed` only after calibration.
 buffers. Invalid configuration, invalid time, or unsafe requested settings fail
 off. RGB colors must have a channel at 255. Brightness is an integer in
 `2..=calibrated_ceiling`: the minimum of 2 also keeps the green channel of
-fault orange (`#FF8000`) nonzero after integer truncation. The startup
-animation uses a caller-supplied advancing tick and startup brightness. The
-output colors are RGB; the driver applies the configured strip color order.
+fault orange (`#FF8000`) nonzero after integer truncation. Built-in Animations
+live under `animation` behind a shared `Animation` trait and static
+`ANIMATIONS` registry, consuming physical `(x, y)` and digit/segment/glyph
+geometry from `geometry::DisplayGeometry`. Unknown-time startup uses the
+built-in `color_loop` Animation with fixed startup parameters (`speed: 50`,
+`spread: 100`) and `startup_brightness`. The output colors are RGB; the driver
+applies the configured strip color order.
 
 `device_state::DeviceState` owns transactional configuration/Preset mutations,
 live-state journal coordination, debounced persistence (`LiveStateWriter`), and

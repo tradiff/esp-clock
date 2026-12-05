@@ -183,6 +183,13 @@ pub fn start(shared: Shared) -> Result<EspHttpServer<'static>, String> {
             })
             .map_err(|e| e.to_string())?;
     }
+    let animations_json = serde_json::to_vec(&clock_core::animation::catalog())
+        .map_err(|e| format!("animation catalog error: {e}"))?;
+    server
+        .fn_handler("/api/animations", Method::Get, move |req| {
+            respond_json(req, 200, &animations_json)
+        })
+        .map_err(|e| e.to_string())?;
     let app = shared.clone();
     server
         .fn_handler("/api/status", Method::Get, move |req| {

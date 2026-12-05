@@ -132,7 +132,6 @@ struct Snapshot {
     desired: Option<DesiredDisplay>,
     can_init: bool,
     epoch: u64,
-    delay: Duration,
 }
 
 fn take_snapshot(
@@ -148,7 +147,6 @@ fn take_snapshot(
         *retained_at = Instant::now();
     }
     let due = app.due_live_state();
-    let mut delay = Duration::from_millis(200);
     let desired = if app.state.config_error().is_none() {
         app.validated_config().cloned().and_then(|config| {
             if *timezone != config.timezone {
@@ -165,13 +163,11 @@ fn take_snapshot(
                 .trustworthy()
                 .then(time_sync::utc)
                 .and_then(|utc| app.local_time_for(utc));
-            if local.is_none() {
-                delay = Duration::from_millis(40);
-            }
+            let selection = app.selection().cloned();
             Some(DesiredDisplay {
                 config,
                 local,
-                selection: app.selection().cloned(),
+                selection,
                 fault: faults.has_active_fault(),
             })
         })
@@ -184,7 +180,6 @@ fn take_snapshot(
         desired,
         can_init: app.driver_error.is_none(),
         epoch: app.state.config_epoch(),
-        delay,
     })
 }
 
@@ -220,7 +215,7 @@ fn refresh_driver(
     desired: Option<&DesiredDisplay>,
     can_init: bool,
     epoch: u64,
-    tick: u64,
+    dt_ms: u32,
 ) -> Option<String> {
     let mut error = None;
     if driver
@@ -250,7 +245,7 @@ fn refresh_driver(
             epoch,
             desired.local,
             desired.selection.as_ref(),
-            tick,
+            dt_ms,
             desired.fault,
         ) {
             if let Err(code) = active.write_frame(frame) {
@@ -260,12 +255,7 @@ fn refresh_driver(
                 }
                 error = Some(format!("pixel refresh failed: {code}"));
             } else {
-                renderer.commit(
-                    epoch,
-                    desired.local,
-                    desired.selection.as_ref(),
-                    desired.fault,
-                );
+                renderer.commit();
             }
         }
     }
@@ -286,15 +276,19 @@ pub fn start(shared: Shared, mut retention: RetentionWriter) -> Result<(), Strin
             }
             let mut driver: Option<Driver> = None;
             let mut renderer = DisplayRenderer::default();
-            let mut tick = 0u64;
+            let mut last_frame = Instant::now();
             let mut retained_at = Instant::now();
             let mut timezone = String::from(DEFAULT_TIMEZONE);
             loop {
-                let mut delay = Duration::from_millis(200);
+                let frame_start = Instant::now();
+                let dt_ms = frame_start
+                    .saturating_duration_since(last_frame)
+                    .as_millis()
+                    .min(250) as u32;
+                last_frame = frame_start;
                 if let Some(snapshot) =
                     take_snapshot(&shared, &mut retention, &mut retained_at, &mut timezone)
                 {
-                    delay = snapshot.delay;
                     if let Some((config, state, write_epoch)) = snapshot.due {
                         flush_due_live_state(
                             &shared,
@@ -310,7 +304,7 @@ pub fn start(shared: Shared, mut retention: RetentionWriter) -> Result<(), Strin
                         snapshot.desired.as_ref(),
                         snapshot.can_init,
                         snapshot.epoch,
-                        tick,
+                        dt_ms,
                     );
                     if let Ok(mut app) = shared.lock() {
                         if app.state.config_epoch() == snapshot.epoch {
@@ -321,11 +315,13 @@ pub fn start(shared: Shared, mut retention: RetentionWriter) -> Result<(), Strin
                         app.heartbeat.fetch_add(1, Ordering::Release);
                     }
                 }
-                tick = tick.wrapping_add(1);
                 if unsafe { sys::esp_task_wdt_reset() } != sys::ESP_OK {
                     break;
                 }
-                std::thread::sleep(delay);
+                let sleep_for = Duration::from_millis(40).saturating_sub(frame_start.elapsed());
+                if !sleep_for.is_zero() {
+                    std::thread::sleep(sleep_for);
+                }
             }
             unsafe { sys::esp_task_wdt_delete(ptr::null_mut()) };
         })

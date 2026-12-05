@@ -1,6 +1,8 @@
+pub mod animation;
 pub mod config;
 pub mod device_state;
 pub mod fault;
+pub mod geometry;
 pub mod health;
 pub mod live_journal;
 pub mod ota;

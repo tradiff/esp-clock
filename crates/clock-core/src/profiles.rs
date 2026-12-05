@@ -1,16 +1,21 @@
 //! Reference wiring only. Both ceilings are uncalibrated placeholders; validation
 //! and rendering fail off until the actual Device has been measured and confirmed.
 
+use crate::animation::AnimationConfig;
 use crate::config::{
-    Animation, Color, Config, Digit, PixelRange, Strip, DEFAULT_COLOR_GAMMA_TENTHS,
-    DEFAULT_COLOR_ORDER, DEFAULT_DATA_PIN, DEFAULT_STRIP_TYPE, DEFAULT_TIMEZONE, SCHEMA_VERSION,
+    Color, Config, Digit, PixelRange, Strip, DEFAULT_COLOR_GAMMA_TENTHS, DEFAULT_COLOR_ORDER,
+    DEFAULT_DATA_PIN, DEFAULT_STRIP_TYPE, DEFAULT_TIMEZONE, SCHEMA_VERSION,
 };
 
 fn digit(groups: &[&[(u16, u16)]; 7]) -> Digit {
     let range = |index: usize| {
         groups[index]
             .iter()
-            .map(|&(start, end)| PixelRange { start, end })
+            .map(|&(start, end)| PixelRange {
+                start,
+                end,
+                reversed: false,
+            })
             .collect()
     };
     Digit {
@@ -43,9 +48,7 @@ fn profile(hostname: &str, count: u16, digits: [Digit; 4], colon: Vec<PixelRange
         minimum_brightness: 2,
         startup_brightness: 2,
         default_brightness: 2,
-        default_animation: Animation::Solid {
-            color: Color::new(255, 0, 0),
-        },
+        default_animation: AnimationConfig::solid(Color::new(255, 0, 0)),
         default_preset: None,
         presets: vec![],
         schedule: vec![],
@@ -60,7 +63,13 @@ pub fn bedroom() -> Config {
         [0, 14, 31, 33, 30, 13, 17],
     ];
     let digits = values.map(|v| {
-        let ranges = v.map(|n| vec![PixelRange { start: n, end: n }]);
+        let ranges = v.map(|n| {
+            vec![PixelRange {
+                start: n,
+                end: n,
+                reversed: false,
+            }]
+        });
         let [a, b, c, d, e, f, g] = ranges;
         Digit {
             a,
@@ -77,8 +86,16 @@ pub fn bedroom() -> Config {
         38,
         digits,
         vec![
-            PixelRange { start: 10, end: 10 },
-            PixelRange { start: 27, end: 27 },
+            PixelRange {
+                start: 10,
+                end: 10,
+                reversed: false,
+            },
+            PixelRange {
+                start: 27,
+                end: 27,
+                reversed: false,
+            },
         ],
     )
 }
@@ -127,10 +144,15 @@ pub fn living_room() -> Config {
         252,
         digits,
         vec![
-            PixelRange { start: 60, end: 65 },
+            PixelRange {
+                start: 60,
+                end: 65,
+                reversed: false,
+            },
             PixelRange {
                 start: 186,
                 end: 191,
+                reversed: false,
             },
         ],
     )

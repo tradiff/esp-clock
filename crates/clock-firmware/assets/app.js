@@ -16,7 +16,43 @@ const SEG_RECTS = [
 ];
 const DIGIT_XS = [16, 66, 152, 202];
 
+// Canonical segment midpoint (x, y) within 36x66 digit box matching crates/clock-core/src/geometry.rs
+const DISPLAY_W = 222;
+const DISPLAY_H = 66;
+const GEOM_DIGIT_XS = [0, 50, 136, 186];
+const GEOM_SEG_MID = [
+  [18, 2],    // A
+  [33.5, 18], // B
+  [33.5, 48], // C
+  [18, 64],   // D
+  [2.5, 48],  // E
+  [2.5, 18],  // F
+  [18, 33]    // G
+];
+const GEOM_COLON_X = 111;
+const GEOM_COLON_YS = [21, 45];
+
+// Per-numeral chase segment order matching crates/clock-core/src/animation/digit_chase.rs
+// Segments: 0=A, 1=B, 2=C, 3=D, 4=E, 5=F, 6=G
+const CHASE_PATHS = {
+  0: [0, 1, 2, 3, 4, 5],
+  1: [1, 2],
+  2: [0, 1, 6, 4, 3],
+  3: [0, 1, 6, 2, 3],
+  4: [5, 6, 1, 2],
+  5: [0, 5, 6, 2, 3],
+  6: [0, 5, 4, 3, 2, 6],
+  7: [0, 1, 2],
+  8: [0, 1, 6, 4, 3, 2, 6, 5],
+  9: [3, 2, 1, 0, 5, 6],
+  hyphen: [6]
+};
+
+const STARTUP_ANIMATION = { id: "color_loop", speed: 50, params: { spread: 100, direction: 0 } };
+
 let config = null;
+let animationCatalog = [];
+let renderedFormAnimId = null;
 let lastStatus = null;
 let lastConfigEpoch = null;
 let refreshing = null;
@@ -31,6 +67,12 @@ let liveDebounceTimer = null;
 let liveInFlight = false;
 let liveQueuedPayload = null;
 let liveDirtyUntil = 0;
+
+// Preview animation loop state
+let previewRaf = null;
+let previewLastTs = null;
+let previewPhase = 0;
+let previewAnimId = null;
 
 function setAttr(el, name, value) {
   if (!el) return;
@@ -84,6 +126,13 @@ function notice(text, tone = "ok") {
   }
 }
 
+function setLiveError(message) {
+  const el = $("liveError");
+  if (!el) return;
+  el.textContent = message || "";
+  el.hidden = !message;
+}
+
 async function api(path, method = "GET", data) {
   const options = { method };
   if (data !== undefined) {
@@ -116,42 +165,423 @@ function isLiveBusy() {
   return liveInFlight || liveDebounceTimer !== null || liveQueuedPayload !== null || Date.now() < liveDirtyUntil;
 }
 
+function findAnimationDef(id) {
+  return animationCatalog.find(a => a.id === id) || null;
+}
+
+function defaultAnimationConfig(def) {
+  const params = {};
+  for (const p of def.params || []) params[p.key] = p.default;
+  return { id: def.id, speed: 50, params };
+}
+
+function firstColorParam(animation) {
+  if (!animation || !animation.params) return null;
+  const def = findAnimationDef(animation.id);
+  if (def) {
+    const colorParam = def.params.find(p => p.type === "color");
+    return colorParam ? animation.params[colorParam.key] || null : null;
+  }
+  for (const val of Object.values(animation.params)) {
+    if (typeof val === "string" && /^#[0-9a-fA-F]{6}$/.test(val)) return val;
+  }
+  return null;
+}
+
 function animationText(animation) {
-  return animation?.type === "solid" ? `Solid ${animation.color}` : "Startup";
+  if (!animation) return "Startup";
+  const def = findAnimationDef(animation.id);
+  const label = def ? def.name : animation.id;
+  const params = animation.params || {};
+  const values = def
+    ? def.params.map(p => {
+      const value = params[p.key];
+      return p.type === "enum" ? p.options.find(option => option.value === value)?.label ?? value : value;
+    }).filter(v => v !== undefined).join(", ")
+    : Object.values(params).join(", ");
+  return values ? `${label} · speed ${animation.speed} · ${values}` : `${label} · speed ${animation.speed}`;
 }
 
 function parseHexColor(raw) {
   const trimmed = String(raw || "").trim();
   const hex = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
-  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) throw Error("Enter a #RRGGBB Animation color");
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) throw Error("Enter a #RRGGBB color");
   return hex.toUpperCase();
 }
 
-function syncColorInputs(pickerId, hexId, value) {
-  const hex = parseHexColor(value);
-  if ($(pickerId)) $(pickerId).value = hex.toLowerCase();
-  if ($(hexId)) $(hexId).value = hex;
-  if (pickerId === "color") updateSwatchSelection(hex);
-  return hex;
-}
-
-function updateSwatchSelection(hex) {
-  const normalized = String(hex || "").toUpperCase();
-  for (const button of document.querySelectorAll?.(".swatch") || []) {
-    const match = (button.dataset?.color || "").toUpperCase() === normalized;
-    setAttr(button, "aria-pressed", match ? "true" : "false");
-  }
-}
-
-function normalizedColor(pickerId, hexId, { sync = true } = {}) {
-  const raw = $(hexId)?.value?.trim() ? $(hexId).value : $(pickerId).value;
+function normalizeHexColor(raw) {
   const value = parseHexColor(raw);
   const channels = [1, 3, 5].map(offset => parseInt(value.slice(offset, offset + 2), 16));
   const maximum = Math.max(...channels);
-  if (!maximum) throw Error("Choose a nonblack Animation color");
-  const normalized = `#${channels.map(channel => Math.round(channel * 255 / maximum).toString(16).padStart(2, "0")).join("")}`.toUpperCase();
-  if (sync) syncColorInputs(pickerId, hexId, normalized);
-  return normalized;
+  if (!maximum) throw Error("Color cannot be black (#000000)");
+  return `#${channels.map(c => Math.round(c * 255 / maximum).toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+}
+
+function hexToRgb(hex) {
+  return [
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16)
+  ];
+}
+
+function rgbToHex(r, g, b) {
+  return `#${[r, g, b].map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function gammaCorrectColor(hex, gammaTenths) {
+  const gamma = gammaTenths / 10;
+  return rgbToHex(...hexToRgb(hex).map(channel => Math.round((channel / 255) ** gamma * 255)));
+}
+
+function hueToRgb(hue) {
+  const h = ((Math.floor(hue) % 1536) + 1536) % 1536;
+  const x = h % 256;
+  const sector = Math.floor(h / 256);
+  if (sector === 0) return [255, x, 0];
+  if (sector === 1) return [255 - x, 255, 0];
+  if (sector === 2) return [0, 255, x];
+  if (sector === 3) return [0, 255 - x, 255];
+  if (sector === 4) return [x, 0, 255];
+  return [255, 0, 255 - x];
+}
+
+function blendNormalizedRgb(a, b, t) {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const r = a[0] + (b[0] - a[0]) * t;
+  const g = a[1] + (b[1] - a[1]) * t;
+  const bl = a[2] + (b[2] - a[2]) * t;
+  const m = Math.max(r, g, bl);
+  if (m <= 0) return [255, 255, 255];
+  return [(r * 255) / m, (g * 255) / m, (bl * 255) / m];
+}
+
+// Client-side preview renderers mirroring crates/clock-core/src/animation/*.rs
+const PREVIEW_RENDERERS = {
+  solid(animation) {
+    const color = animation.params?.color || "#FF0000";
+    return () => color;
+  },
+  color_loop(animation, phase) {
+    const baseHue = Math.floor(phase / 250) % 1536;
+    const spread = Number(animation.params?.spread || 0);
+    const dir = Number(animation.params?.direction || 0);
+    return item => {
+      const axis = dir === 0 ? item.x : dir === 1 ? 65535 - item.x : dir === 2 ? 65535 - item.y : item.y;
+      const offset = Math.floor((axis * spread * 1536) / (65535 * 100)) % 1536;
+      const [r, g, b] = hueToRgb(baseHue + 1536 - offset);
+      return rgbToHex(r, g, b);
+    };
+  },
+  wipe(animation, phase) {
+    const a = hexToRgb(animation.params?.color_a || "#FF0000");
+    const b = hexToRgb(animation.params?.color_b || "#0000FF");
+    const dir = Number(animation.params?.direction || 0);
+    const cycle = 200000;
+    const half = 100000;
+    const edge = 12000;
+    const pos = phase % cycle;
+    const [from, to, passPos] = pos < half ? [a, b, pos] : [b, a, pos - half];
+    const front = -edge + (passPos * (65535 + edge * 2)) / half;
+    return item => {
+      const axis = dir === 0 ? item.x : dir === 1 ? 65535 - item.x : dir === 2 ? 65535 - item.y : item.y;
+      const delta = front - axis;
+      const t = delta <= -edge / 2 ? 0 : delta >= edge / 2 ? 1 : (delta + edge / 2) / edge;
+      const [r, g, bl] = blendNormalizedRgb(from, to, t);
+      return rgbToHex(r, g, bl);
+    };
+  },
+  digit_chase(animation, phase, glyphs, colonOn) {
+    const base = hexToRgb(animation.params?.base_color || "#0044FF");
+    const chase = hexToRgb(animation.params?.chase_color || "#FF0000");
+    const baseHex = rgbToHex(base[0], base[1], base[2]);
+    const offsets = [0, 0, 0, 0];
+    let totalSteps = 0;
+    let colonOffset = 0;
+    for (let d = 0; d < 4; d++) {
+      if (d === 2) {
+        colonOffset = totalSteps;
+        if (colonOn) totalSteps += 2;
+      }
+      offsets[d] = totalSteps;
+      const p = CHASE_PATHS[glyphs[d]];
+      if (p) totalSteps += p.length;
+    }
+    if (!totalSteps) return () => baseHex;
+    const stepSpan = 18000;
+    const segUnits = 65536;
+    const totalSpan = totalSteps * segUnits;
+    const loopSpan = totalSteps * stepSpan;
+    const head = ((phase % loopSpan) * segUnits) / stepSpan;
+    const tailSpan = Math.min(
+      Math.max(1, totalSpan - 1),
+      Math.max(1, (Number(animation.params?.tail || 30) * segUnits * 5) / 100)
+    );
+    const intensity = pos => {
+      const behind = (head + totalSpan - pos) % totalSpan;
+      return behind >= tailSpan ? 0 : (tailSpan - behind) / tailSpan;
+    };
+    return item => {
+      if (item.colonDot !== undefined) {
+        const pos = (colonOffset + item.colonDot + 0.5) * segUnits;
+        const [r, g, bl] = blendNormalizedRgb(base, chase, intensity(pos));
+        return rgbToHex(r, g, bl);
+      }
+      const path = CHASE_PATHS[glyphs[item.digit]];
+      if (!path) return baseHex;
+      let strength = 0;
+      for (let step = 0; step < path.length; step++) {
+        if (path[step] !== item.seg) continue;
+        const pos = (offsets[item.digit] + step + 0.5) * segUnits;
+        strength = Math.max(strength, intensity(pos));
+      }
+      const [r, g, bl] = blendNormalizedRgb(base, chase, strength);
+      return rgbToHex(r, g, bl);
+    };
+  }
+};
+
+function wireRangeSlider({ range, number, valueText }) {
+  if (!range || !number) {
+    return { setValue() {}, setBounds() {} };
+  }
+  const markLive = el => {
+    if (el.dataset) el.dataset.liveControl = "1";
+    else setAttr(el, "data-live-control", "1");
+  };
+  markLive(range);
+  markLive(number);
+
+  const updateAria = val => {
+    const text = typeof valueText === "function" ? valueText(val, range.min, range.max) : String(val);
+    setAttr(range, "aria-valuetext", text);
+  };
+
+  range.oninput = () => {
+    number.value = range.value;
+    updateAria(range.value);
+    return scheduleLiveSend(90);
+  };
+  range.onchange = () => {
+    number.value = range.value;
+    updateAria(range.value);
+    return sendLiveNow({ strict: true, syncColor: true });
+  };
+  number.oninput = () => {
+    range.value = number.value;
+    updateAria(number.value);
+    return scheduleLiveSend(120);
+  };
+  number.onchange = () => {
+    range.value = number.value;
+    updateAria(number.value);
+    return sendLiveNow({ strict: true, syncColor: true });
+  };
+
+  return {
+    range,
+    number,
+    setValue(val) {
+      number.value = val;
+      range.value = val;
+      updateAria(val);
+    },
+    setBounds(min, max) {
+      range.min = min;
+      range.max = max;
+      number.min = min;
+      number.max = max;
+      updateAria(number.value);
+    }
+  };
+}
+
+function buildRangeField({ rangeId, numberId, label, min, max, value, paramKey }) {
+  const row = makeEl("div", "param-row");
+  const mainLabel = makeEl("label", "", `${label} (${min}–${max})`);
+  mainLabel.htmlFor = rangeId;
+
+  const sliderRow = makeEl("div", "slider-row");
+
+  const range = makeEl("input");
+  range.id = rangeId;
+  range.type = "range";
+  range.min = String(min);
+  range.max = String(max);
+  range.value = String(value);
+  if (paramKey) {
+    if (range.dataset) range.dataset.paramRange = paramKey;
+    else setAttr(range, "data-param-range", paramKey);
+  }
+
+  const numLabel = makeEl("label", "sr-only", `${label} value`);
+  numLabel.htmlFor = numberId;
+
+  const number = makeEl("input", "num-input");
+  number.id = numberId;
+  number.type = "number";
+  number.min = String(min);
+  number.max = String(max);
+  number.inputMode = "numeric";
+  number.value = String(value);
+  if (paramKey) {
+    if (number.dataset) {
+      number.dataset.paramKey = paramKey;
+      number.dataset.paramType = "integer";
+    } else {
+      setAttr(number, "data-param-key", paramKey);
+      setAttr(number, "data-param-type", "integer");
+    }
+  }
+
+  wireRangeSlider({
+    range,
+    number,
+    valueText: (val, lo, hi) => `${val} (${lo}–${hi})`
+  });
+
+  appendTo(sliderRow, range, numLabel, number);
+  appendTo(row, mainLabel, sliderRow);
+  return row;
+}
+
+let brightnessControl = null;
+let speedControl = null;
+const enumControls = new Map();
+
+function paramInputId(key) {
+  return `param_${key}`;
+}
+
+function getParamInput(key) {
+  const box = $("animationParams");
+  for (const row of box?.children || []) {
+    for (const child of row?.children || []) {
+      if (child?.dataset?.paramKey === key) return child;
+      for (const nested of child?.children || []) {
+        if (nested?.dataset?.paramKey === key) return nested;
+      }
+    }
+  }
+  return $(paramInputId(key));
+}
+
+function renderAnimationOptions() {
+  const select = $("animationId");
+  if (!select || !animationCatalog.length) return;
+  const options = animationCatalog.map(a => [a.name, a.id]);
+  const initial = lastStatus?.animation?.id || config?.default_animation?.id || animationCatalog[0].id;
+  replaceOptions(select, options, initial);
+}
+
+function renderParamFields(def, values) {
+  const wrap = $("animationParamsWrap");
+  const container = $("animationParams");
+  if (!container) return;
+  container.replaceChildren();
+  enumControls.clear();
+  renderedFormAnimId = def ? def.id : null;
+  if (!def || !def.params || !def.params.length) {
+    setHidden(wrap, true);
+    return;
+  }
+  setHidden(wrap, false);
+
+  for (const p of def.params) {
+    const inputId = paramInputId(p.key);
+    const rawVal = values && values[p.key] !== undefined ? values[p.key] : p.default;
+
+    if (p.type === "enum") {
+      const field = makeEl("fieldset", "param-row enum-field");
+      const legend = makeEl("legend", "", p.label);
+      const options = makeEl("div", "enum-options");
+      const inputs = [];
+      for (const option of p.options) {
+        const label = makeEl("label", "enum-option");
+        const input = makeEl("input");
+        input.type = "radio";
+        input.name = inputId;
+        input.value = String(option.value);
+        input.checked = option.value === rawVal;
+        input.dataset.liveControl = "1";
+        input.onchange = () => sendLiveNow({ strict: true, syncColor: true });
+        inputs.push(input);
+        appendTo(label, input, makeEl("span", "", option.label));
+        appendTo(options, label);
+      }
+      enumControls.set(p.key, inputs);
+      appendTo(field, legend, options);
+      appendTo(container, field);
+      continue;
+    }
+
+    if (p.type === "integer") {
+      appendTo(
+        container,
+        buildRangeField({
+          rangeId: `${inputId}_range`,
+          numberId: inputId,
+          label: p.label,
+          min: p.min,
+          max: p.max,
+          value: rawVal,
+          paramKey: p.key
+        })
+      );
+      continue;
+    }
+
+    const row = makeEl("div", "param-row");
+    const label = makeEl("label", "", `${p.label} (#RRGGBB)`);
+    label.htmlFor = inputId;
+
+    const inputRow = makeEl("div", "param-input-row");
+    const dot = makeEl("span", "swatch-chip");
+    if (dot.style) dot.style.setProperty("--swatch", String(rawVal));
+    appendTo(inputRow, dot);
+
+    const input = makeEl("input", "mono-input");
+    input.id = inputId;
+    input.type = "text";
+    input.maxLength = 7;
+    input.placeholder = "#RRGGBB";
+    input.spellcheck = false;
+    input.value = String(rawVal);
+    if (input.dataset) {
+      input.dataset.paramKey = p.key;
+      input.dataset.paramType = p.type;
+      input.dataset.liveControl = "1";
+    } else {
+      setAttr(input, "data-param-key", p.key);
+      setAttr(input, "data-param-type", p.type);
+      setAttr(input, "data-live-control", "1");
+    }
+
+    input.oninput = () => {
+      try {
+        const hex = parseHexColor(input.value);
+        if (dot.style) dot.style.setProperty("--swatch", hex);
+      } catch (_) {}
+      return scheduleLiveSend(120);
+    };
+    input.onchange = () => sendLiveNow({ strict: true, syncColor: true });
+
+    appendTo(inputRow, input);
+    appendTo(row, label, inputRow);
+    appendTo(container, row);
+  }
+}
+
+function syncAnimationForm(animation) {
+  if (!animationCatalog.length) return;
+  const target = animation || config?.default_animation || defaultAnimationConfig(animationCatalog[0]);
+  const def = findAnimationDef(target.id) || animationCatalog[0];
+  if ($("animationId")) $("animationId").value = def.id;
+  const speed = target.speed ?? 50;
+  speedControl?.setValue(speed);
+  renderParamFields(def, target.params || {});
+  setLiveError("");
 }
 
 function currentLivePayload({ strict = false, syncColor = true } = {}) {
@@ -162,20 +592,74 @@ function currentLivePayload({ strict = false, syncColor = true } = {}) {
   }
   const min = Number(bEl.min || config?.minimum_brightness || 2);
   const max = Number(bEl.max || config?.calibrated_ceiling || 255);
-  const raw = Number(bEl.value);
-  if (Number.isNaN(raw)) {
-    if (strict) throw Error("Enter a valid Brightness number");
+  const brightness = Number(bEl.value);
+  if (!Number.isInteger(brightness)) {
+    if (strict) throw Error("Enter a valid integer Brightness");
     return null;
   }
-  if (raw < min || raw > max) {
+  if (brightness < min || brightness > max) {
     if (strict) throw Error(`Brightness must be between ${min} and ${max} (calibrated ceiling)`);
     return null;
   }
-  const color = normalizedColor("color", "colorHex", { sync: syncColor });
+
+  const animId = $("animationId")?.value || animationCatalog[0]?.id || "solid";
+  const def = findAnimationDef(animId);
+  if (!def) {
+    if (strict) throw Error("Animation catalog not loaded");
+    return null;
+  }
+
+  const rawSpeed = String($("animationSpeed")?.value ?? "").trim();
+  const speed = Number(rawSpeed);
+  if (!rawSpeed || !Number.isInteger(speed) || speed < 1 || speed > 100) {
+    if (strict) throw Error("Speed must be an integer between 1 and 100");
+    return null;
+  }
+
+  const params = {};
+  for (const p of def.params || []) {
+    if (p.type === "enum") {
+      const selected = enumControls.get(p.key)?.find(input => input.checked);
+      const value = selected ? Number(selected.value) : NaN;
+      if (!p.options.some(option => option.value === value)) {
+        if (strict) throw Error(`Choose a valid ${p.label}`);
+        return null;
+      }
+      params[p.key] = value;
+      continue;
+    }
+    const input = getParamInput(p.key);
+    if (!input) {
+      if (strict) throw Error(`Missing input for ${p.label}`);
+      return null;
+    }
+    const raw = String(input.value ?? "").trim();
+    if (p.type === "color") {
+      let normalized;
+      try {
+        normalized = normalizeHexColor(raw);
+      } catch (e) {
+        if (strict) throw Error(`${p.label}: ${e.message}`);
+        return null;
+      }
+      if (syncColor) input.value = normalized;
+      const dot = input.previousElementSibling;
+      if (dot?.style) dot.style.setProperty("--swatch", normalized);
+      params[p.key] = normalized;
+    } else {
+      const n = Number(raw);
+      if (!raw || !Number.isInteger(n) || n < p.min || n > p.max) {
+        if (strict) throw Error(`${p.label} must be an integer between ${p.min} and ${p.max}`);
+        return null;
+      }
+      params[p.key] = n;
+    }
+  }
+
   return {
     action: "ad_hoc",
-    brightness: raw,
-    animation: { type: "solid", color }
+    brightness,
+    animation: { id: def.id, speed, params }
   };
 }
 
@@ -191,6 +675,7 @@ async function flushLiveQueue() {
         const payload = liveQueuedPayload;
         liveQueuedPayload = null;
         await api("/api/live", "POST", payload);
+        setLiveError("");
         if (lastStatus) {
           lastStatus.active_preset = null;
           lastStatus.brightness = payload.brightness;
@@ -203,6 +688,7 @@ async function flushLiveQueue() {
       }
     } catch (error) {
       ok = false;
+      setLiveError(error.message);
       notice(error.message, "error");
     } finally {
       liveInFlight = false;
@@ -223,10 +709,14 @@ function sendLiveNow({ strict = false, syncColor = true } = {}) {
   try {
     payload = currentLivePayload({ strict, syncColor });
   } catch (error) {
-    if (strict) notice(error.message, "error");
+    if (strict) {
+      setLiveError(error.message);
+      notice(error.message, "error");
+    }
     return Promise.resolve(false);
   }
   if (!payload) return Promise.resolve(false);
+  setLiveError("");
   liveQueuedPayload = payload;
   renderClockPreview();
   return flushLiveQueue();
@@ -324,11 +814,15 @@ function buildClockSvg() {
       rect.setAttribute("class", "seg");
       rect.setAttribute("data-digit", String(digitIdx));
       rect.setAttribute("data-seg", String(segIdx));
+      const gx = Math.round(((GEOM_DIGIT_XS[digitIdx] + GEOM_SEG_MID[segIdx][0]) / DISPLAY_W) * 65535);
+      const gy = Math.round((GEOM_SEG_MID[segIdx][1] / DISPLAY_H) * 65535);
+      rect.setAttribute("data-gx", String(gx));
+      rect.setAttribute("data-gy", String(gy));
       g.appendChild(rect);
     });
     svg.appendChild(g);
   });
-  [24, 50].forEach(cy => {
+  [24, 50].forEach((cy, dotIdx) => {
     const dot = document.createElementNS(SVG_NS, "rect");
     dot.setAttribute("x", "126");
     dot.setAttribute("y", String(cy));
@@ -336,57 +830,84 @@ function buildClockSvg() {
     dot.setAttribute("height", "7");
     dot.setAttribute("rx", "2");
     dot.setAttribute("class", "seg");
-    dot.setAttribute("data-colon", "1");
+    dot.setAttribute("data-colon", String(dotIdx));
+    const gx = Math.round((GEOM_COLON_X / DISPLAY_W) * 65535);
+    const gy = Math.round((GEOM_COLON_YS[dotIdx] / DISPLAY_H) * 65535);
+    dot.setAttribute("data-gx", String(gx));
+    dot.setAttribute("data-gy", String(gy));
     svg.appendChild(dot);
   });
 }
 
-function renderClockPreview() {
-  const svg = $("clockSvg");
-  if (!svg || !lastStatus) return;
-
+function previewState() {
+  if (!lastStatus) return null;
   const status = lastStatus;
   const configured = status.display?.configured !== false;
   const fault = anyFault(status);
   const local = status.local_time;
   const ceiling = config?.calibrated_ceiling || 255;
 
-  let color = status.animation?.color || "#FF8000";
+  let animation = status.animation || null;
   let brightness = status.brightness ?? config?.startup_brightness ?? config?.minimum_brightness ?? 2;
-  if (isLiveBusy()) {
-    try { color = parseHexColor($("colorHex")?.value || $("color")?.value); } catch (_) {}
-    const draftB = Number($("brightness")?.value);
-    if (!Number.isNaN(draftB) && draftB > 0) brightness = draftB;
+  if (isLiveBusy() && local) {
+    try {
+      const draft = currentLivePayload({ strict: false, syncColor: false });
+      if (draft) {
+        animation = draft.animation;
+        brightness = draft.brightness;
+      }
+    } catch (_) {}
   }
+  const effectiveAnimation = local ? (animation || config?.default_animation || STARTUP_ANIMATION) : STARTUP_ANIMATION;
+  return { configured, fault, local, ceiling, brightness, animation: effectiveAnimation };
+}
 
+function paintClockPreview(phase) {
+  const svg = $("clockSvg");
+  const ps = previewState();
+  if (!svg || !ps) return;
+
+  const { configured, fault, local, ceiling, brightness, animation } = ps;
   const ratio = Math.max(0, Math.min(1, brightness / Math.max(1, ceiling)));
   const visualOpacity = configured ? (0.16 + 0.84 * Math.sqrt(ratio)).toFixed(2) : "0";
+  const fallbackColor = firstColorParam(animation) || "#F0A448";
+  const gamma = config?.strip?.color_gamma_tenths ?? 28;
   if (svg.style) {
-    svg.style.setProperty("--seg-color", color);
+    svg.style.setProperty("--seg-color", gammaCorrectColor(fallbackColor, gamma));
     svg.style.setProperty("--seg-opacity", visualOpacity);
   }
 
   let digitMasks = [0x40, 0x40, 0x40, 0x40];
+  let glyphs = ["hyphen", "hyphen", "hyphen", "hyphen"];
   let colonOn = fault;
   let ariaLabel = "Device Display mask showing four hyphens while awaiting trustworthy time";
 
   if (!configured) {
     digitMasks = [0, 0, 0, 0];
+    glyphs = [null, null, null, null];
     colonOn = false;
     ariaLabel = "Device pixel output disabled";
   } else if (local && /^\d{2}:\d{2}$/.test(local)) {
     const [h24, m] = local.split(":").map(Number);
     const h12 = (h24 % 12) || 12;
     const d0 = Math.floor(h12 / 10);
+    const d1 = h12 % 10;
+    const d2 = Math.floor(m / 10);
+    const d3 = m % 10;
     digitMasks = [
       d0 === 0 ? 0 : DIGIT_MASKS[d0],
-      DIGIT_MASKS[h12 % 10],
-      DIGIT_MASKS[Math.floor(m / 10)],
-      DIGIT_MASKS[m % 10]
+      DIGIT_MASKS[d1],
+      DIGIT_MASKS[d2],
+      DIGIT_MASKS[d3]
     ];
+    glyphs = [d0 === 0 ? null : d0, d1, d2, d3];
     colonOn = true;
     ariaLabel = `Device Display mask showing ${h12}:${String(m).padStart(2, "0")}${fault ? " with Fault color override on colon" : ""}`;
   }
+
+  const factory = PREVIEW_RENDERERS[animation.id];
+  const rawColorFor = factory ? factory(animation, phase, glyphs, colonOn) : () => fallbackColor;
+  const colorFor = item => gammaCorrectColor(rawColorFor(item), gamma);
 
   if (typeof svg.querySelectorAll === "function") {
     for (const seg of svg.querySelectorAll("[data-digit]")) {
@@ -394,12 +915,84 @@ function renderClockPreview() {
       const s = Number(seg.getAttribute("data-seg"));
       const on = (digitMasks[d] & (1 << s)) !== 0;
       seg.setAttribute("class", on ? "seg seg-on" : "seg");
+      if (seg.style) {
+        if (on) {
+          seg.style.fill = colorFor({
+            digit: d,
+            seg: s,
+            x: Number(seg.getAttribute("data-gx") || 0),
+            y: Number(seg.getAttribute("data-gy") || 0)
+          });
+        } else {
+          seg.style.fill = "";
+        }
+      }
     }
     for (const col of svg.querySelectorAll("[data-colon]")) {
+      const dotIdx = Number(col.getAttribute("data-colon") || 0);
       col.setAttribute("class", !colonOn ? "seg" : fault ? "seg seg-fault" : "seg seg-on");
+      if (col.style) {
+        if (!colonOn || fault) {
+          col.style.fill = "";
+        } else {
+          col.style.fill = colorFor({
+            colonDot: dotIdx,
+            x: Number(col.getAttribute("data-gx") || 0),
+            y: Number(col.getAttribute("data-gy") || 0)
+          });
+        }
+      }
     }
   }
   setAttr(svg, "aria-label", ariaLabel);
+}
+
+function stopPreviewLoop() {
+  if (previewRaf !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(previewRaf);
+  }
+  previewRaf = null;
+  previewLastTs = null;
+}
+
+function stepPreview(ts) {
+  previewRaf = null;
+  const ps = previewState();
+  if (!ps || !ps.configured || document.hidden) {
+    previewLastTs = null;
+    return;
+  }
+  if (previewAnimId !== ps.animation.id) {
+    previewAnimId = ps.animation.id;
+    previewPhase = 0;
+    previewLastTs = ts;
+  } else if (previewLastTs !== null) {
+    const dt = Math.min(250, Math.max(0, ts - previewLastTs));
+    previewPhase += dt * (ps.animation.speed ?? 50);
+    previewLastTs = ts;
+  } else {
+    previewLastTs = ts;
+  }
+  paintClockPreview(previewPhase);
+  if (typeof requestAnimationFrame === "function") {
+    previewRaf = requestAnimationFrame(stepPreview);
+  }
+}
+
+function renderClockPreview() {
+  const ps = previewState();
+  if (!ps) return;
+  if (previewAnimId !== ps.animation.id) {
+    previewAnimId = ps.animation.id;
+    previewPhase = 0;
+    previewLastTs = null;
+  }
+  paintClockPreview(previewPhase);
+  if (ps.configured && !document.hidden && typeof requestAnimationFrame === "function") {
+    if (previewRaf === null) previewRaf = requestAnimationFrame(stepPreview);
+  } else {
+    stopPreviewLoop();
+  }
 }
 
 function makePill(text, tone = "neutral", dot = false) {
@@ -409,13 +1002,13 @@ function makePill(text, tone = "neutral", dot = false) {
   return pill;
 }
 
-function addMetric(parent, label, valueText, { swatch = null, sub = null } = {}) {
+function addMetric(parent, label, valueText, { swatch = null, multi = false, sub = null } = {}) {
   const wrap = makeEl("div", "metric");
   const dt = makeEl("dt", "", label);
   const dd = makeEl("dd");
-  if (swatch) {
-    const chip = makeEl("span", "dot");
-    if (chip.style) chip.style.setProperty("--swatch", swatch);
+  if (swatch || multi) {
+    const chip = makeEl("span", multi ? "dot swatch-multi" : "dot");
+    if (swatch && chip.style) chip.style.setProperty("--swatch", swatch);
     appendTo(dd, chip);
   }
   appendTo(dd, makeEl("span", "", valueText));
@@ -515,8 +1108,10 @@ function renderStatus(status) {
       sub: status.schedule?.override ? "Override active" : status.schedule?.rule_count ? "From Schedule" : null
     });
     addMetric(out, "Brightness", brightnessText);
+    const swatch = firstColorParam(status.animation);
     addMetric(out, "Animation", animationText(status.animation), {
-      swatch: status.animation?.color || null
+      swatch,
+      multi: Boolean(status.animation && !swatch)
     });
     addMetric(out, "Next Schedule change", formatNextBoundary(status.schedule?.next_boundary_utc), {
       sub: `${status.schedule?.rule_count ?? 0} rule${status.schedule?.rule_count === 1 ? "" : "s"}`
@@ -675,72 +1270,63 @@ function openRenameDialog(oldName) {
   }
 }
 
-async function saveCurrentToPreset(name, overwrite, trigger = null) {
+function presetMatchesName(name) {
+  const lower = String(name || "").trim().toLowerCase();
+  if (!lower || !config?.presets) return false;
+  return config.presets.some(p => p.name.toLowerCase() === lower);
+}
+
+function updateSavePresetButtonLabel() {
+  const btn = $("savePreset");
+  if (!btn) return;
+  btn.textContent = presetMatchesName($("saveName")?.value) ? "Overwrite" : "Save";
+}
+
+function openInlineSavePreset() {
+  if (!config) {
+    notice("No valid configuration loaded", "error");
+    return;
+  }
+  try {
+    currentLivePayload({ strict: true, syncColor: true });
+    setLiveError("");
+  } catch (error) {
+    setLiveError(error.message);
+    notice(error.message, "error");
+    return;
+  }
+  if ($("saveName")) $("saveName").value = lastStatus?.active_preset || "";
+  updateSavePresetButtonLabel();
+  setHidden($("saveInlineForm"), false);
+  if ($("saveName") && typeof $("saveName").focus === "function") $("saveName").focus();
+}
+
+function closeInlineSavePreset() {
+  setHidden($("saveInlineForm"), true);
+}
+
+async function saveCurrentToPreset(name, trigger = null) {
   const trimmed = String(name || "").trim();
   if (!trimmed) {
     notice("Enter a Preset name", "error");
     return false;
   }
+  const overwrite = presetMatchesName(trimmed);
   const ok = await sendLiveNow({ strict: true, syncColor: true });
   if (!ok) return false;
   const saved = await action(
     () => api("/api/live", "POST", { action: "save_to_preset", name: trimmed, overwrite }),
     { trigger, successText: overwrite ? `Overwrote "${trimmed}"` : `Saved Preset "${trimmed}"` }
   );
-  if (saved && $("savePresetDialog") && typeof $("savePresetDialog").close === "function") {
-    $("savePresetDialog").close();
-  }
+  if (saved) closeInlineSavePreset();
   return saved;
 }
 
-function populateSavePresetList() {
-  const list = $("savePresetList");
-  const block = $("saveOverwriteBlock");
-  if (!list) return;
-  list.replaceChildren();
-  const presets = config?.presets || [];
-  setHidden(block, presets.length === 0);
-
-  for (const preset of presets) {
-    const row = makeEl("div", "item-row");
-    const main = makeEl("div", "item-main");
-    const chip = makeEl("span", "swatch-chip");
-    if (chip.style && preset.animation?.color) chip.style.setProperty("--swatch", preset.animation.color);
-    const info = makeEl("div", "item-info");
-    appendTo(info, makeEl("div", "item-title", preset.name));
-    appendTo(info, makeEl("div", "item-meta", `Brightness ${preset.brightness} · ${animationText(preset.animation)}`));
-    appendTo(main, chip, info);
-
-    const actions = makeEl("div", "item-actions");
-    const overwriteBtn = makeEl("button", "btn-secondary btn-sm", "Overwrite");
-    overwriteBtn.type = "button";
-    overwriteBtn.onclick = () => saveCurrentToPreset(preset.name, true, overwriteBtn);
-    appendTo(actions, overwriteBtn);
-
-    appendTo(row, main, actions);
-    appendTo(list, row);
-  }
-}
-
-function openSavePresetDialog() {
-  if (!config) {
-    notice("No valid configuration loaded", "error");
-    return;
-  }
-  const summary = $("saveLiveSummary");
-  if (summary) {
-    const b = $("brightness")?.value || lastStatus?.brightness || "?";
-    let c = lastStatus?.animation?.color || "";
-    try { c = normalizedColor("color", "colorHex", { sync: false }); } catch (_) {}
-    summary.textContent = `Brightness ${b} · ${c ? `Solid ${c}` : "Live"}`;
-  }
-  populateSavePresetList();
-  if ($("saveName")) $("saveName").value = "";
-  const dialog = $("savePresetDialog");
-  if (dialog && typeof dialog.showModal === "function") {
-    dialog.showModal();
-    if ($("saveName")) $("saveName").focus();
-  }
+function makeSwatchChip(animation) {
+  const col = firstColorParam(animation);
+  const chip = makeEl("span", col ? "swatch-chip" : "swatch-chip swatch-multi");
+  if (col && chip.style) chip.style.setProperty("--swatch", col);
+  return chip;
 }
 
 function renderConfig(status) {
@@ -760,12 +1346,7 @@ function renderConfig(status) {
     return;
   }
 
-  for (const id of ["brightness", "brightnessRange"]) {
-    if ($(id)) {
-      $(id).min = config.minimum_brightness;
-      $(id).max = config.calibrated_ceiling;
-    }
-  }
+  brightnessControl?.setBounds(config.minimum_brightness, config.calibrated_ceiling);
 
   const locked = writesLocked(status);
   const presetOptions = config.presets.map(p => [p.name, p.name]);
@@ -786,8 +1367,7 @@ function renderConfig(status) {
 
         const row = makeEl("div", isActive ? "item-row item-row-active" : "item-row");
         const main = makeEl("div", "item-main");
-        const chip = makeEl("span", "swatch-chip");
-        if (chip.style && preset.animation?.color) chip.style.setProperty("--swatch", preset.animation.color);
+        const chip = makeSwatchChip(preset.animation);
 
         const info = makeEl("div", "item-info");
         const title = makeEl("div", "item-title");
@@ -795,7 +1375,7 @@ function renderConfig(status) {
         if (isActive) appendTo(title, makePill("Active", "ok"));
         if (isDefault) appendTo(title, makePill("Default", "neutral"));
 
-        const meta = makeEl("div", "item-meta", `Brightness ${preset.brightness} / ${config.calibrated_ceiling} · ${animationText(preset.animation)}`);
+        const meta = makeEl("div", "item-meta", `${animationText(preset.animation)} · Brightness ${preset.brightness} / ${config.calibrated_ceiling}`);
         appendTo(info, title, meta);
         appendTo(main, chip, info);
 
@@ -851,10 +1431,8 @@ function renderConfig(status) {
         const row = makeEl("div", "item-row");
         const main = makeEl("div", "item-main");
         appendTo(main, makeEl("span", "time-badge", time));
-        if (matched?.animation?.color) {
-          const chip = makeEl("span", "swatch-chip");
-          if (chip.style) chip.style.setProperty("--swatch", matched.animation.color);
-          appendTo(main, chip);
+        if (matched?.animation) {
+          appendTo(main, makeSwatchChip(matched.animation));
         }
         const info = makeEl("div", "item-info");
         appendTo(info, makeEl("div", "item-title", rule.preset));
@@ -895,12 +1473,30 @@ function renderConfig(status) {
   }
 }
 
+async function ensureCatalog() {
+  if (animationCatalog.length) return;
+  try {
+    const loaded = await api("/api/animations");
+    if (Array.isArray(loaded) && loaded.length) {
+      animationCatalog = loaded;
+      renderAnimationOptions();
+    }
+  } catch (_) {}
+}
+
+function isEditingLiveInput() {
+  const el = document.activeElement;
+  if (!el) return false;
+  return el.id === "animationId" || Boolean(el.dataset?.liveControl || el.dataset?.paramKey);
+}
+
 async function refresh(forceConfig = false) {
   if (refreshing) {
     if (!forceConfig) return refreshing;
     await refreshing;
   }
   const run = (async () => {
+    await ensureCatalog();
     const status = await api("/api/status");
     const wasRebooting = rebootWatch;
     offlineError = null;
@@ -921,14 +1517,19 @@ async function refresh(forceConfig = false) {
       renderConfig(status);
     }
 
-    if (!isLiveBusy()) {
-      if (status.animation?.color) syncColorInputs("color", "colorHex", status.animation.color);
+    if (!isLiveBusy() && !isEditingLiveInput()) {
+      renderAnimationOptions();
+      if (animationCatalog.length) {
+        const targetAnim = status.animation || config?.default_animation || defaultAnimationConfig(animationCatalog[0]);
+        syncAnimationForm(targetAnim);
+      }
       if (config) {
         const b = status.brightness ?? config.default_brightness ?? config.minimum_brightness;
-        $("brightness").value = b;
-        $("brightnessRange").value = b;
-        setAttr($("brightnessRange"), "aria-valuetext", `${b} of ${config.calibrated_ceiling} ceiling`);
+        brightnessControl?.setValue(b);
       }
+    } else if (!renderedFormAnimId && animationCatalog.length) {
+      renderAnimationOptions();
+      syncAnimationForm(status.animation || config?.default_animation || defaultAnimationConfig(animationCatalog[0]));
     }
 
     renderStatus(status);
@@ -1149,7 +1750,7 @@ for (const tab of document.querySelectorAll?.(".tab") || []) {
 }
 if ($("toastClose")) $("toastClose").onclick = () => setHidden($("toast"), true);
 if ($("renameCancel")) $("renameCancel").onclick = () => $("renameDialog")?.close?.();
-if ($("savePresetCancel")) $("savePresetCancel").onclick = () => $("savePresetDialog")?.close?.();
+if ($("savePresetCancel")) $("savePresetCancel").onclick = () => closeInlineSavePreset();
 
 if ($("resume")) {
   $("resume").onclick = () => action(
@@ -1159,65 +1760,40 @@ if ($("resume")) {
 }
 
 // Live controls apply immediately to the Device
-if ($("brightnessRange")) {
-  $("brightnessRange").oninput = () => {
-    $("brightness").value = $("brightnessRange").value;
-    setAttr($("brightnessRange"), "aria-valuetext", `${$("brightness").value} of ${config?.calibrated_ceiling ?? 255} ceiling`);
-    scheduleLiveSend(90);
-  };
-  $("brightnessRange").onchange = () => {
-    $("brightness").value = $("brightnessRange").value;
-    sendLiveNow({ strict: true, syncColor: true });
+brightnessControl = wireRangeSlider({
+  range: $("brightnessRange"),
+  number: $("brightness"),
+  valueText: val => `${val} of ${config?.calibrated_ceiling ?? 255} ceiling`
+});
+
+speedControl = wireRangeSlider({
+  range: $("animationSpeedRange"),
+  number: $("animationSpeed"),
+  valueText: val => `${val} of 100`
+});
+
+if ($("animationId")) {
+  $("animationId").onchange = () => {
+    const def = findAnimationDef($("animationId").value);
+    if (!def) return;
+    const defaults = defaultAnimationConfig(def);
+    speedControl?.setValue(defaults.speed);
+    renderParamFields(def, defaults.params);
+    return sendLiveNow({ strict: true, syncColor: true });
   };
 }
 
-if ($("brightness")) {
-  $("brightness").oninput = () => {
-    $("brightnessRange").value = $("brightness").value;
-    scheduleLiveSend(120);
-  };
-  $("brightness").onchange = () => sendLiveNow({ strict: true, syncColor: true });
-}
-
-if ($("color")) {
-  $("color").oninput = () => {
-    const upper = $("color").value.toUpperCase();
-    if ($("colorHex")) $("colorHex").value = upper;
-    updateSwatchSelection(upper);
-    scheduleLiveSend(90);
-  };
-  $("color").onchange = () => sendLiveNow({ strict: true, syncColor: true });
-}
-
-if ($("colorHex")) {
-  $("colorHex").oninput = () => {
-    try {
-      const hex = parseHexColor($("colorHex").value);
-      if ($("color")) $("color").value = hex.toLowerCase();
-      updateSwatchSelection(hex);
-      return sendLiveNow({ strict: false, syncColor: true });
-    } catch (_) {}
-  };
-  $("colorHex").onchange = () => sendLiveNow({ strict: true, syncColor: true });
-}
-
-for (const button of document.querySelectorAll?.(".swatch") || []) {
-  button.onclick = () => {
-    syncColorInputs("color", "colorHex", button.dataset.color);
-    sendLiveNow({ strict: true, syncColor: true });
-  };
-}
-
-if ($("openSavePreset")) $("openSavePreset").onclick = () => openSavePresetDialog();
-if ($("saveNewPresetForm")) {
-  $("saveNewPresetForm").onsubmit = e => {
+if ($("openSavePreset")) $("openSavePreset").onclick = () => openInlineSavePreset();
+if ($("saveName")) $("saveName").oninput = () => updateSavePresetButtonLabel();
+if ($("saveInlineForm")) {
+  $("saveInlineForm").onsubmit = e => {
     e.preventDefault();
-    saveCurrentToPreset($("saveName").value, false, $("savePreset"));
+    saveCurrentToPreset($("saveName").value, $("savePreset"));
   };
 }
 if ($("savePreset")) {
   $("savePreset").onclick = e => {
-    if (!e) return saveCurrentToPreset($("saveName").value, false, $("savePreset"));
+    if (!e) return saveCurrentToPreset($("saveName").value, $("savePreset"));
   };
 }
 
@@ -1259,6 +1835,13 @@ if ($("export")) {
 if ($("firmware")) $("firmware").onchange = () => checkFirmwareFile();
 if ($("upload")) $("upload").onclick = () => uploadFirmware();
 if ($("reboot")) $("reboot").onclick = () => rebootDevice();
+
+if (typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopPreviewLoop();
+    else renderClockPreview();
+  });
+}
 
 refresh().catch(error => notice(error.message, "error"));
 setInterval(() => {

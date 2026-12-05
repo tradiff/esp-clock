@@ -1,5 +1,6 @@
+use crate::animation::AnimationConfig;
 use crate::config::{
-    Animation, Config, LastLiveState, LiveStateWriter, Preset, Result, ValidatedConfig,
+    Config, LastLiveState, LiveStateWriter, Preset, Result, ValidatedConfig,
     DEFAULT_LIVE_STATE_DEBOUNCE, MAX_JSON_BYTES,
 };
 use crate::live_journal;
@@ -8,7 +9,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const MAX_LIVE_STATE_BYTES: usize = 512;
+pub const MAX_LIVE_STATE_BYTES: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlobKey {
@@ -47,7 +48,7 @@ pub enum LiveCommand {
     },
     AdHoc {
         brightness: u8,
-        animation: Animation,
+        animation: AnimationConfig,
     },
     ResumeSchedule,
     SaveToPreset {

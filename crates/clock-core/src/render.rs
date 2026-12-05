@@ -1,4 +1,9 @@
-use crate::config::{Animation, Color, Config, PixelRange, ValidatedConfig, MIN_BRIGHTNESS};
+use crate::animation::{
+    normalize_color, startup_animation, Animation, AnimationConfig, FrameContext, ResolvedParams,
+    STARTUP_ANIMATION_ID, STARTUP_SPEED,
+};
+use crate::config::{Color, Config, PixelRange, ValidatedConfig, MIN_BRIGHTNESS};
+use crate::geometry::{DigitGlyph, DisplayGeometry};
 use crate::schedule::Selection;
 
 pub const OFF: Color = Color::new(0, 0, 0);
@@ -37,7 +42,8 @@ fn include(mask: &mut [bool], ranges: &[PixelRange]) {
 pub fn display_mask(config: &Config, time: Option<(u8, u8)>, fault: bool) -> Option<Vec<bool>> {
     config.validate().ok()?;
     let mut mask = Vec::new();
-    fill_display_mask(config, time, fault, &mut mask).then_some(mask)
+    let mut glyphs = [DigitGlyph::Blank; 4];
+    fill_display_mask(config, time, fault, &mut mask, &mut glyphs).then_some(mask)
 }
 
 fn fill_display_mask(
@@ -45,6 +51,7 @@ fn fill_display_mask(
     time: Option<(u8, u8)>,
     fault: bool,
     mask: &mut Vec<bool>,
+    glyphs: &mut [DigitGlyph; 4],
 ) -> bool {
     mask.clear();
     mask.resize(usize::from(config.strip.pixel_count), false);
@@ -57,8 +64,10 @@ fn fill_display_mask(
             let values = [hour / 10, hour % 10, minute / 10, minute % 10];
             for (index, (digit, value)) in config.strip.digits.iter().zip(values).enumerate() {
                 if index == 0 && value == 0 {
+                    glyphs[index] = DigitGlyph::Blank;
                     continue;
                 }
+                glyphs[index] = DigitGlyph::Numeral(value);
                 for (segment, ranges) in digit.segments().into_iter().enumerate() {
                     if DIGITS[usize::from(value)] & (1 << segment) != 0 {
                         include(mask, ranges);
@@ -69,7 +78,8 @@ fn fill_display_mask(
         }
         Some(_) => return false,
         None => {
-            for digit in &config.strip.digits {
+            for (index, digit) in config.strip.digits.iter().enumerate() {
+                glyphs[index] = DigitGlyph::Hyphen;
                 include(mask, &digit.g);
             }
             if fault {
@@ -78,19 +88,6 @@ fn fill_display_mask(
         }
     }
     true
-}
-
-fn moving_color(pixel: usize, tick: u64) -> Color {
-    let hue = ((pixel as u64 * 17 + tick % 1536) % 1536) as u16;
-    let x = (hue % 256) as u8;
-    match hue / 256 {
-        0 => Color::new(255, x, 0),
-        1 => Color::new(255 - x, 255, 0),
-        2 => Color::new(0, 255, x),
-        3 => Color::new(0, 255 - x, 255),
-        4 => Color::new(x, 0, 255),
-        _ => Color::new(255, 0, 255 - x),
-    }
 }
 
 fn gamma_channel(value: u8, gamma_tenths: u8) -> u8 {
@@ -133,24 +130,43 @@ const _: () = {
 };
 
 /// Invalid inputs fail off. A requested brightness above the ceiling is clamped.
-/// Unknown time always uses startup brightness and the moving startup animation.
+/// Unknown time always uses startup brightness and the startup color_loop animation.
 pub fn render(
     config: &Config,
     time: Option<(u8, u8)>,
     brightness: u8,
-    animation: &Animation,
-    tick: u64,
+    animation: &AnimationConfig,
+    phase: u64,
     fault: bool,
 ) -> Vec<Color> {
     let mut frame = vec![OFF; usize::from(config.strip.pixel_count)];
     let Ok(validated) = ValidatedConfig::try_new(config.clone()) else {
         return frame;
     };
+    let geometry = DisplayGeometry::from_strip(&validated.strip);
     let mut mask = Vec::new();
     let mut colon = Vec::new();
     let lut = build_gamma_lut(validated.strip.color_gamma_tenths);
+    let (active_anim, resolved) = if time.is_none() {
+        startup_animation()
+    } else {
+        let Ok(resolved) = animation.resolve() else {
+            return frame;
+        };
+        resolved
+    };
     render_with_buffers(
-        &validated, time, brightness, animation, tick, fault, &lut, &mut mask, &mut colon,
+        &validated,
+        &geometry,
+        time,
+        brightness,
+        active_anim,
+        &resolved,
+        phase,
+        fault,
+        &lut,
+        &mut mask,
+        &mut colon,
         &mut frame,
     );
     frame
@@ -159,10 +175,12 @@ pub fn render(
 #[allow(clippy::too_many_arguments)]
 fn render_with_buffers(
     config: &ValidatedConfig,
+    geometry: &DisplayGeometry,
     time: Option<(u8, u8)>,
     brightness: u8,
-    animation: &Animation,
-    tick: u64,
+    animation: &dyn Animation,
+    params: &ResolvedParams,
+    phase: u64,
     fault: bool,
     gamma_lut: &[u8; 256],
     mask: &mut Vec<bool>,
@@ -172,45 +190,46 @@ fn render_with_buffers(
     let config = config.config();
     frame.clear();
     frame.resize(usize::from(config.strip.pixel_count), OFF);
-    if !fill_display_mask(config, time, fault, mask) {
+    let mut glyphs = [DigitGlyph::Blank; 4];
+    if !fill_display_mask(config, time, fault, mask, &mut glyphs) {
         return;
     }
     let brightness = if time.is_none() {
         config.startup_brightness
     } else {
-        if brightness < config.minimum_brightness || animation.validate().is_err() {
+        if brightness < config.minimum_brightness {
             return;
         }
         brightness.min(config.calibrated_ceiling)
     };
+    let colon_lit = time.is_some() || fault;
+    let ctx = FrameContext {
+        geometry,
+        mask,
+        digits: glyphs,
+        colon_lit,
+        phase,
+    };
+    animation.render(&ctx, params, frame);
     if fault {
         colon.clear();
         colon.resize(frame.len(), false);
         include(colon, &config.strip.colon);
     }
-    let solid_color = match animation {
-        Animation::Solid { color } => apply_gamma_lut(*color, gamma_lut),
-    };
     for (index, pixel) in frame.iter_mut().enumerate() {
         if mask[index] {
             let color = if fault && colon[index] {
                 FAULT_ORANGE
-            } else if time.is_none() {
-                apply_gamma_lut(moving_color(index, tick), gamma_lut)
             } else {
-                solid_color
+                // Defense-in-depth: enforce normalized nonblack color before gamma and scaling.
+                let normalized = normalize_color(*pixel).unwrap_or(Color::new(255, 255, 255));
+                apply_gamma_lut(normalized, gamma_lut)
             };
             *pixel = scale(color, brightness);
+        } else {
+            *pixel = OFF;
         }
     }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct FrameKey {
-    config_epoch: u64,
-    time: (u8, u8),
-    selection: Option<Selection>,
-    fault: bool,
 }
 
 #[derive(Default)]
@@ -219,14 +238,15 @@ pub struct DisplayRenderer {
     mask: Vec<bool>,
     colon: Vec<bool>,
     gamma_cache: Option<(u8, [u8; 256])>,
+    geometry_cache: Option<(u64, DisplayGeometry)>,
+    phase: u64,
+    active_animation_id: Option<String>,
     last_sent: Option<Vec<Color>>,
-    last_static_key: Option<FrameKey>,
 }
 
 impl DisplayRenderer {
     pub fn reset(&mut self) {
         self.last_sent = None;
-        self.last_static_key = None;
     }
 
     pub fn next_frame(
@@ -235,19 +255,29 @@ impl DisplayRenderer {
         config_epoch: u64,
         time: Option<(u8, u8)>,
         selection: Option<&Selection>,
-        tick: u64,
+        dt_ms: u32,
         fault: bool,
     ) -> Option<&[Color]> {
-        if let Some(local) = time {
-            if self.last_static_key.as_ref().is_some_and(|key| {
-                key.config_epoch == config_epoch
-                    && key.time == local
-                    && key.fault == fault
-                    && key.selection.as_ref() == selection
-            }) {
-                return None;
-            }
+        let (active_anim, resolved, speed, anim_key_id) = if time.is_none() {
+            let (anim, params) = startup_animation();
+            (anim, params, STARTUP_SPEED, STARTUP_ANIMATION_ID)
+        } else {
+            let anim_cfg = selection.map_or(&config.default_animation, |s| &s.animation);
+            let Ok((anim, params)) = anim_cfg.resolve() else {
+                self.current.clear();
+                self.current.resize(usize::from(config.strip.pixel_count), OFF);
+                return (self.last_sent.as_ref() != Some(&self.current)).then_some(&self.current);
+            };
+            (anim, params, anim_cfg.speed, anim_cfg.id.as_str())
+        };
+
+        if self.active_animation_id.as_deref() != Some(anim_key_id) {
+            self.active_animation_id = Some(anim_key_id.into());
+            self.phase = 0;
+        } else {
+            self.phase = self.phase.wrapping_add(u64::from(dt_ms) * u64::from(speed));
         }
+
         let gamma_tenths = config.strip.color_gamma_tenths;
         let lut = match &self.gamma_cache {
             Some((cached, lut)) if *cached == gamma_tenths => *lut,
@@ -257,14 +287,25 @@ impl DisplayRenderer {
                 lut
             }
         };
+
+        let needs_geometry = self
+            .geometry_cache
+            .as_ref()
+            .is_none_or(|(cached_epoch, _)| *cached_epoch != config_epoch);
+        if needs_geometry {
+            self.geometry_cache = Some((config_epoch, DisplayGeometry::from_strip(&config.strip)));
+        }
+        let geometry = &self.geometry_cache.as_ref().expect("geometry cached").1;
+
         let brightness = selection.map_or(config.startup_brightness, |s| s.brightness);
-        let animation = selection.map_or(&config.default_animation, |s| &s.animation);
         render_with_buffers(
             config,
+            geometry,
             time,
             brightness,
-            animation,
-            tick,
+            active_anim,
+            &resolved,
+            self.phase,
             fault,
             &lut,
             &mut self.mask,
@@ -277,22 +318,10 @@ impl DisplayRenderer {
         Some(&self.current)
     }
 
-    pub fn commit(
-        &mut self,
-        config_epoch: u64,
-        time: Option<(u8, u8)>,
-        selection: Option<&Selection>,
-        fault: bool,
-    ) {
+    pub fn commit(&mut self) {
         match &mut self.last_sent {
             Some(previous) => previous.clone_from(&self.current),
             None => self.last_sent = Some(self.current.clone()),
         }
-        self.last_static_key = time.map(|local| FrameKey {
-            config_epoch,
-            time: local,
-            selection: selection.cloned(),
-            fault,
-        });
     }
 }
