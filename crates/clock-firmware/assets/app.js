@@ -1087,23 +1087,6 @@ function renderBanners(status) {
 }
 
 function renderStatus(status) {
-  if ($("deviceTitle")) $("deviceTitle").textContent = status.hostname || "Device administration";
-
-  const pills = $("healthPills");
-  if (pills) {
-    pills.replaceChildren();
-    const wifiText = status.wifi?.connected
-      ? `WiFi ${status.wifi.rssi ?? "?"} dBm`
-      : `WiFi down (${formatDuration(status.wifi?.disconnected_seconds)})`;
-    appendTo(pills, makePill(wifiText, status.wifi?.connected ? "ok" : "danger", true));
-    appendTo(pills, makePill(
-      status.ntp_succeeded ? `NTP ${formatDuration(status.last_ntp_age_seconds)} ago` : "NTP pending",
-      status.faults?.stale_ntp || !status.ntp_succeeded ? "warn" : "ok"
-    ));
-    if (status.schedule?.override) appendTo(pills, makePill("Schedule override", "warn"));
-    if (anyFault(status)) appendTo(pills, makePill("Fault active", "warn", true));
-  }
-
   const out = $("status");
   if (out) {
     out.replaceChildren();
