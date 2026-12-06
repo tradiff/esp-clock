@@ -1,13 +1,13 @@
 # ESP Clock firmware
 
-The firmware is build-verifiable, but is not yet commissioned or hardware
-verified. Do not install it on a Device until its electrical safety, mapping,
-rollback, and recovery have been tested. See
-[firmware interfaces](crates/clock-firmware/README.md) for the HTTP and UART
-contracts. HTTP administration and OTA have no authentication; use a trusted
-LAN only and never expose a Device to the internet.
+ESP Clock is Rust firmware for a four-digit, seven-segment Pixel clock built
+with an ESP32. Its web interface controls Brightness, Animations, Presets,
+Schedules, and Pixel mapping.
 
-## Build
+The web interface and OTA updates have no authentication. Use them only on a
+trusted LAN. Never expose a Device to the internet.
+
+## Build and test
 
 Install [mise](https://mise.jdx.dev/), then run:
 
@@ -17,42 +17,42 @@ mise run test
 mise run build
 ```
 
-The host tests require no hardware or Xtensa toolchain. The release build
-uses the pinned Xtensa Rust toolchain and ESP-IDF v6.1.1. If an SDK environment
-is already active, it must be v6.1.1; otherwise the native builder installs
-the SDK and its tools. An EIM v6.1.1 activation script in the usual home
-directory is reused when available. `espup` writes `~/export-esp.sh` (or the
-path in `ESPUP_EXPORT_FILE`), which the build task sources automatically.
+Host tests do not require hardware. The build produces `dist/app.bin` for OTA
+updates and `dist/fullrecovery.bin` for full recovery.
 
-`dist/app.bin` is an app-only OTA image. `dist/fullrecovery.bin` is a 4 MiB
-image containing the ESP-IDF-built rollback-enabled bootloader, the explicit
-`partitions.csv`, blank NVS/otadata, `app.bin` in `ota_0`, and a blank
-`ota_1`. The build verifies these contents and the app slot limit before
-publishing them. It also copies the SDK bootloader to `dist/bootloader.bin`;
-`espflash.toml` points to that file so a missing bootloader is an error, not
-permission to use espflash's bundled bootloader. Never substitute the SDK's
-default generated single-app partition table for `partitions.csv`.
+## OTA updates
 
-## Recovery workflow
+Build the firmware, then upload the app-only image:
 
-Before installation, inspect the Device, flash size, wiring, supply, and any
-RTC; measure safe power and calibrate Brightness, verify the Pixel mapping, and
-make a private full-flash backup. Test one Device before migrating the second.
-Opening USB can reset a Device; backing up or flashing requires explicit
-operator authorization. Backups can contain secrets: keep them private and
-outside the repository.
+```sh
+mise run build
+mise run deploy-ota -- --host http://device.local
+```
+
+You can also upload `dist/app.bin` in the web interface. Never upload
+`dist/fullrecovery.bin` over OTA. An accepted upload starts a reboot; check the
+Device's firmware status afterward to confirm that boot health passed.
+
+## Recovery
+
+Before installation or recovery, inspect the Device, wiring, power supply, and
+flash size. Measure safe power, calibrate Brightness, and verify the Pixel
+mapping. Make a private full-flash backup before writing firmware. The backup
+can contain credentials.
+
+Opening a USB serial port can reset the Device. Backing up or flashing requires
+explicit authorization.
 
 ```sh
 # Specify the correct port and a private backup destination.
 espflash read-flash --port /dev/ttyUSB0 0x0 0x400000 /private/path/backup.bin
 ```
 
-`mise run deploy-usb -- --port /dev/ttyUSB0` builds and writes the full image
-at offset zero. **This destroys all existing configuration and credentials**;
-it is not an app-only update. After full recovery, provision WiFi
-over USB and import a redacted configuration.
+`mise run deploy-usb -- --port /dev/ttyUSB0` builds and writes the full recovery
+image. **This erases the existing configuration and credentials.** Afterward,
+provision WiFi and import a redacted configuration.
 
-For destructive manual recovery, use the verified `dist/fullrecovery.bin`:
+For manual recovery, use the verified `dist/fullrecovery.bin`:
 
 ```sh
 espflash erase-flash --port /dev/ttyUSB0
@@ -67,25 +67,12 @@ Close any serial monitor and select the correct port:
 mise run provision-wifi -- --port /dev/ttyUSB0 --ssid "Your SSID"
 ```
 
-Omit `--ssid` for a prompt. Enter the password at the hidden terminal prompt;
-leave it empty for an open network. Never put passwords in command arguments,
-files, or logs. The helper uses 115200 8N1, requests DTR and RTS deasserted,
-waits two seconds for startup, and ignores unrelated UART lines. Port opening
-or adapter control-line behavior may still reset the Device. Provisioning
-changes only WiFi credentials, not display configuration.
+Omit `--ssid` for a prompt. Enter the password at the hidden prompt, or leave it
+empty for an open network. Never put passwords in command arguments, files, or
+logs. Provisioning changes WiFi credentials, not display configuration.
 
-## OTA updates
+## References
 
-Build first, then upload the app-only image:
-
-```sh
-mise run build
-mise run deploy-ota -- --host http://device.local
-```
-
-The default image is `dist/app.bin`; use `--image PATH` to select another
-app-only image. Alternatively, upload `dist/app.bin` in the web UI. Never
-upload `dist/fullrecovery.bin` over OTA. The CLI checks the size and ESP32
-app prefix before connecting; the Device performs full image, compatibility,
-and integrity checks. OTA acceptance schedules a reboot, not proof that the
-new image passed boot health or rollback checks.
+- [Firmware interfaces](crates/clock-firmware/README.md): HTTP, mapping, and UART.
+- [Core integration](crates/clock-core/README.md): rendering and persistence contracts.
+- [Glossary](GLOSSARY.md): project terminology.

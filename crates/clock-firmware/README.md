@@ -15,11 +15,12 @@ color correction; appearance through the diffuser does not establish wire values
 Pixel output uses Espressif's WS2812 SPI-DMA backend on SPI2 and the configured
 data pin (GPIO17 by default). Unchanged frames are not retransmitted.
 
-Brightness in configuration, HTTP JSON, and the admin UI is 1–100. It maps to
-the configured raw minimum and calibrated ceiling when rendering.
-Earlier raw-scale values are not converted: values above 100 invalidate the
-configuration, and other values now have a different meaning. Reconfigure
-Brightness before upgrading or downgrading to firmware using the other scale.
+Brightness in configuration, HTTP JSON, and the admin UI is 1 to 100. It maps to
+the configured raw minimum and calibrated ceiling. Firmware that uses a raw
+Brightness scale interprets these values differently. Raw values above 100 are
+invalid on this firmware. Values within 1 to 100 may produce a different
+intensity. Check the configuration before installing firmware that uses a
+different scale.
 
 ## HTTP
 
@@ -118,42 +119,22 @@ state compatible with whichever configuration survived.
 
 ## Mapping editor
 
-The live clock preview and Mapping tab share the same individual-Pixel geometry,
-including multiple ranges per segment and their direction. The clock preview uses
-the saved mapping; the Mapping tab uses its local draft. Animation colors are
-computed per Pixel rather than at each segment's midpoint.
+The Mapping tab edits a local draft. Each digit segment and colon dot has its
+own ordered Pixel ranges. Range endpoints are inclusive and encode direction.
+For example, `20 to 25` and `25 to 20` address the same Pixels in opposite
+directions. Every digit segment and at least one colon dot must have a range
+before saving. Unassigned Pixels remain spares.
 
-The Mapping tab edits digit segments and colon ranges in a local draft, including
-adding/removing/reordering ranges, inclusive endpoints, and individual range direction.
-Move up/down preserves the selected physical range and changes only the draft
-until Save mapping. Range order determines the preview lanes within each segment.
-Range endpoints encode direction: `20–25` and `25–20` address the same Pixels in
-opposite directions. Reverse swaps the two inputs.
-Every digit segment and at least one colon dot must have a range before saving;
-incomplete drafts are allowed. Unassigned Pixels remain spares. Colon dots are
-independent segments with their own ranges: `colon: [[upper ranges], [lower ranges]]`.
+Enter mapping mode with the toggle to test the draft on the Device. The browser
+preview also works without a Device connection. A test shows a moving dot or
+all Pixels in a selected range. Invalid draft changes stop Device output without
+exiting mapping mode.
 
-Opening Mapping only edits a local draft. Enter mapping mode explicitly using the
-toggle at the top to send the preview test to the physical Device. The browser
-preview always runs while Mapping is visible, regardless of mapping mode or
-Device connectivity. Tests show a moving dot or all Pixels of the selected range,
-or moving dots on the whole group, including segments absent from the current
-time. Moving dots synchronize to Device timing while its test is active and run
-locally otherwise. Colon ranges are vertical strips in both web previews.
-Each range's Pixels evenly fill the segment length, and its strips evenly share
-the segment thickness, with narrow gaps between cells. A single Pixel fills its
-entire lane in both the normal clock preview and Mapping.
-Selection and valid draft
-changes update the test; invalid drafts stop output without exiting the mode.
-Mapping mode persists across the UI tabs. While the browser page is visible,
-it renews the lease every three seconds. Hiding the browser page stops its test;
-the ten-second Device timeout covers disconnects.
-Exit mapping mode restores clock output and keeps the draft, without navigating
-away. The same exit action is available in the banner on other tabs. Saving the
-mapping exits the mode and returns to Control. Firmware upload stops browser
-renewals without requiring a manual mode exit; reboot restores normal operation.
-Save is explicit, and a stale draft cannot overwrite a changed saved strip.
-Brightness calibration is neither confirmed nor modified by this editor.
+The browser renews an active test while the page is visible. Hiding the page
+stops the test, and the Device stops it after ten seconds without renewal.
+Exit mapping mode to restore clock output and keep the draft. Saving exits
+mapping mode and returns to Control. A stale draft cannot overwrite a changed
+saved strip. The editor does not change or confirm Brightness calibration.
 
 Host-side UI tests: `node --test crates/clock-firmware/tests/*.test.cjs`.
 
