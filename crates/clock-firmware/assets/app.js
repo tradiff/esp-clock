@@ -25,6 +25,7 @@ let config = null;
 let animationCatalog = [];
 let renderedFormAnimId = null;
 const gradientControls = new Map();
+const colorListControls = new Map();
 let lastStatus = null;
 let lastConfigEpoch = null;
 let refreshing = null;
@@ -183,6 +184,7 @@ function animationText(animation) {
     ? def.params.map(p => {
       const value = params[p.key];
       if (p.type === "gradient") return value ? `${value.stops.length} colors` : null;
+      if (p.type === "color_list") return value ? `${value.length} colors` : null;
       return p.type === "enum" ? p.options.find(option => option.value === value)?.label ?? value : value;
     }).filter(v => v !== undefined).join(", ")
     : Object.values(params).join(", ");
@@ -443,6 +445,18 @@ const PREVIEW_RENDERERS = {
       return rgbToHex(...gradientRgb(animation.params?.colors, Math.floor(angle * 1536) + offset));
     };
   },
+  signal_bloom(animation, phase) {
+    const span = 360000;
+    const colors = animation.params.pulse_colors;
+    const pulse = hexToRgb(colors[Math.floor(phase / span) % colors.length]);
+    const base = hexToRgb(animation.params.base_color);
+    const radius = (phase % span) / span * 1.8;
+    return item => {
+      const distance = Math.hypot((item.x / 65535 - .5) * 2.2, item.y / 65535 - .5);
+      const intensity = Math.exp(-18 * (radius - distance) ** 2);
+      return rgbToHex(...blendNormalizedRgb(base, pulse, intensity));
+    };
+  },
   digit_chase(animation, phase, glyphs, colonOn, colonSteps) {
     const base = hexToRgb(animation.params?.base_color || "#0044FF");
     const chase = hexToRgb(animation.params?.chase_color || "#FF0000");
@@ -630,6 +644,7 @@ function renderParamFields(def, values) {
   container.replaceChildren();
   enumControls.clear();
   gradientControls.clear();
+  colorListControls.clear();
   renderedFormAnimId = def ? def.id : null;
   if (!def || !def.params || !def.params.length) {
     setHidden(wrap, true);
@@ -640,6 +655,64 @@ function renderParamFields(def, values) {
   for (const p of def.params) {
     const inputId = paramInputId(p.key);
     const rawVal = values && values[p.key] !== undefined ? values[p.key] : p.default;
+
+    if (p.type === "color_list") {
+      const field = makeEl("fieldset", "param-row color-list");
+      const rows = makeEl("div", "color-list-rows");
+      const add = makeEl("button", "btn-secondary", "Add color");
+      add.type = "button";
+      add.dataset.liveControl = "1";
+      const control = { inputs: [] };
+      colorListControls.set(p.key, control);
+      const draw = colors => {
+        rows.replaceChildren();
+        control.inputs = [];
+        colors.forEach((color, index) => {
+          const row = makeEl("div", "color-list-row");
+          const input = makeEl("button", "color-trigger");
+          input.type = "button";
+          input.value = color;
+          input.dataset.liveControl = "1";
+          setAttr(input, "aria-label", `Change ${p.label} ${index + 1}`);
+          const dot = makeEl("span", "swatch-chip");
+          dot.style.setProperty("--swatch", color);
+          const value = makeEl("span", "mono-input", color);
+          appendTo(input, dot, value);
+          input.onclick = () => openColorDialog(input, dot, value, `${p.label} ${index + 1}`);
+          control.inputs.push(input);
+          appendTo(row, input);
+          for (const [label, target] of [["Up", index - 1], ["Down", index + 1], ["Remove", -1]]) {
+            const button = makeEl("button", "btn-ghost", label);
+            button.type = "button";
+            button.dataset.liveControl = "1";
+            button.disabled = target < 0 && label !== "Remove" || target >= colors.length || label === "Remove" && colors.length <= p.min;
+            setAttr(button, "aria-label", `${label} ${p.label} ${index + 1}`);
+            button.onclick = () => {
+              const updated = control.inputs.map(item => item.value);
+              if (label === "Remove") updated.splice(index, 1);
+              else [updated[index], updated[target]] = [updated[target], updated[index]];
+              draw(updated);
+              control.inputs[Math.min(label === "Remove" ? index : target, control.inputs.length - 1)].focus();
+              sendLiveNow({ strict: true });
+            };
+            appendTo(row, button);
+          }
+          appendTo(rows, row);
+        });
+        add.disabled = colors.length >= p.max;
+      };
+      add.onclick = () => {
+        const colors = control.inputs.map(item => item.value);
+        colors.push(colors.at(-1));
+        draw(colors);
+        control.inputs.at(-1).focus();
+        sendLiveNow({ strict: true });
+      };
+      appendTo(field, makeEl("legend", "", p.label), rows, add);
+      draw(rawVal);
+      appendTo(container, field);
+      continue;
+    }
 
     if (p.type === "gradient") {
       const row = makeEl("div", "param-row");
@@ -768,6 +841,21 @@ function currentLivePayload({ strict = false } = {}) {
 
   const params = {};
   for (const p of def.params || []) {
+    if (p.type === "color_list") {
+      const controls = colorListControls.get(p.key);
+      const colors = controls?.inputs.map(input => input.value);
+      if (!colors || colors.length < p.min || colors.length > p.max) {
+        if (strict) throw Error(`${p.label} needs ${p.min} to ${p.max} colors`);
+        return null;
+      }
+      try {
+        params[p.key] = colors.map(normalizeHexColor);
+      } catch (e) {
+        if (strict) throw Error(`${p.label}: ${e.message}`);
+        return null;
+      }
+      continue;
+    }
     if (p.type === "gradient") {
       const controls = gradientControls.get(p.key);
       if (!controls || controls.stops.length < 2 || controls.stops.length > 7) {
@@ -997,7 +1085,10 @@ function paintClockPreview(phase) {
 
   const def = findAnimationDef(ps.animation?.id);
   if (!ps.animation || !def || def.params.some(param =>
-    param.type === "gradient" && !validGradient(ps.animation.params?.[param.key]))) {
+    param.type === "gradient" && !validGradient(ps.animation.params?.[param.key]) ||
+    param.type === "color_list" && (!Array.isArray(ps.animation.params?.[param.key]) ||
+      ps.animation.params[param.key].length < param.min || ps.animation.params[param.key].length > param.max ||
+      ps.animation.params[param.key].some(color => typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color) || Math.max(...hexToRgb(color)) !== 255)))) {
     for (const seg of svg.querySelectorAll?.("[data-digit], [data-colon]") || []) {
       seg.setAttribute("class", "seg");
       if (seg.style) seg.style.fill = "";

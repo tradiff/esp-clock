@@ -1,6 +1,7 @@
 mod color_loop;
 mod digit_chase;
 mod orbit;
+mod signal_bloom;
 mod solid;
 mod wipe;
 
@@ -22,6 +23,7 @@ pub const STARTUP_SPREAD: i32 = 100;
 pub enum ParamType {
     Color,
     Gradient,
+    ColorList,
     Integer { min: i32, max: i32 },
     Enum { options: &'static [EnumOption] },
 }
@@ -56,7 +58,46 @@ const DIRECTIONS: &[EnumOption] = &[
 pub enum ParamValue {
     Color(Color),
     Gradient(Gradient),
+    ColorList(ColorList),
     Integer(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<Color>", into = "Vec<Color>")]
+pub struct ColorList {
+    colors: [Color; 7],
+    len: u8,
+}
+
+impl TryFrom<Vec<Color>> for ColorList {
+    type Error = &'static str;
+
+    fn try_from(input: Vec<Color>) -> std::result::Result<Self, Self::Error> {
+        if !(1..=7).contains(&input.len()) {
+            return Err("color list requires 1 to 7 colors");
+        }
+        if input.iter().any(|color| !color.is_normalized()) {
+            return Err("list colors must have a channel at 255");
+        }
+        let mut colors = [Color::new(255, 255, 255); 7];
+        colors[..input.len()].copy_from_slice(&input);
+        Ok(Self {
+            colors,
+            len: input.len() as u8,
+        })
+    }
+}
+
+impl From<ColorList> for Vec<Color> {
+    fn from(list: ColorList) -> Self {
+        list.colors().to_vec()
+    }
+}
+
+impl ColorList {
+    pub fn colors(&self) -> &[Color] {
+        &self.colors[..usize::from(self.len)]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +271,13 @@ impl ResolvedParams {
             _ => panic!("expected gradient param"),
         }
     }
+
+    pub fn color_list(&self, index: usize) -> ColorList {
+        match self.values[index] {
+            ParamValue::ColorList(colors) => colors,
+            _ => panic!("expected color list param"),
+        }
+    }
 }
 
 pub struct FrameContext<'a> {
@@ -260,6 +308,7 @@ pub static ANIMATIONS: &[&dyn Animation] = &[
     &color_loop::ColorLoop,
     &digit_chase::DigitChase,
     &orbit::Orbit,
+    &signal_bloom::SignalBloom,
 ];
 
 pub fn find(id: &str) -> Option<&'static dyn Animation> {
@@ -352,6 +401,7 @@ impl AnimationConfig {
                     }
                 }
                 (ParamType::Gradient, ParamValue::Gradient(_)) => {}
+                (ParamType::ColorList, ParamValue::ColorList(_)) => {}
                 (ParamType::Integer { min, max }, ParamValue::Integer(n)) => {
                     if !(min..=max).contains(&n) {
                         return Err(format!(
@@ -437,6 +487,15 @@ pub fn catalog() -> Vec<AnimationMeta> {
                         kind: "gradient",
                         min: None,
                         max: None,
+                        options: None,
+                        default: def.default,
+                    },
+                    ParamType::ColorList => ParamMeta {
+                        key: def.key,
+                        label: def.label,
+                        kind: "color_list",
+                        min: Some(1),
+                        max: Some(7),
                         options: None,
                         default: def.default,
                     },

@@ -97,3 +97,45 @@ test("gradient dialog edits a draft, cancels, applies, and redistributes", () =>
   assert.match(swatches[0].style["--swatch"], /^linear-gradient/);
   assert.equal(vm.runInContext(`validGradient({stops:[null,{position:50,color:"#FFFFFF"}]})`, context), false);
 });
+
+test("color list edits and orders pulse colors", () => {
+  const elements = new Map();
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, element());
+      return elements.get(id);
+    },
+    createElement: element
+  };
+  const context = vm.createContext({
+    document, setTimeout() {}, clearTimeout() {}, setInterval() {},
+    fetch: async () => { throw Error("offline"); }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../assets/app.js"), "utf8"), context);
+  vm.runInContext(`
+    sendLiveNow = () => {};
+    config = {};
+    animationCatalog = [{id:"signal_bloom",params:[
+      {key:"pulse_colors",label:"Pulse colors",type:"color_list",min:1,max:7,default:["#FF0000"]}
+    ]}];
+    document.getElementById("brightness").value = "20";
+    document.getElementById("animationSpeed").value = "50";
+    document.getElementById("animationId").value = "signal_bloom";
+    renderParamFields(animationCatalog[0], {});
+  `, context);
+  const field = elements.get("animationParams").children[0];
+  const rows = field.children[1], add = field.children[2];
+  const payload = () => Array.from(vm.runInContext("currentLivePayload({strict:true}).animation.params.pulse_colors", context));
+  assert.equal(rows.children[0].children[3].disabled, true);
+  add.onclick();
+  rows.children[1].children[0].onclick();
+  elements.get("colorHex").value = "#00FF00";
+  elements.get("colorForm").onsubmit({preventDefault() {}});
+  assert.deepEqual(payload(), ["#FF0000", "#00FF00"]);
+  rows.children[1].children[1].onclick();
+  assert.deepEqual(payload(), ["#00FF00", "#FF0000"]);
+  rows.children[0].children[3].onclick();
+  assert.deepEqual(payload(), ["#FF0000"]);
+  for (let i = 1; i < 7; i++) add.onclick();
+  assert.equal(add.disabled, true);
+});

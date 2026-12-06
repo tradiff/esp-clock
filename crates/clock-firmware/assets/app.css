@@ -640,6 +640,17 @@ input[type="range"] {
   gap: 0.3rem;
 }
 
+.color-list { margin: 0; padding: 0; border: 0; min-width: 0; gap: 0.5rem; }
+.color-list legend { padding: 0; color: var(--text-muted); font-size: 0.84rem; font-weight: 500; }
+.color-list-rows { display: grid; gap: 0.5rem; }
+.color-list-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); gap: 0.3rem; align-items: center; }
+.color-list-row .btn-ghost { padding-inline: 0.5rem; }
+.color-list > .btn-secondary { justify-self: start; }
+@media (max-width: 480px) {
+  .color-list-row { grid-template-columns: repeat(3, 1fr); }
+  .color-list-row .color-trigger { grid-column: 1 / -1; }
+}
+
 .gradient-summary { flex: 1; min-width: 0; height: 30px; border-radius: 6px; border: 1px solid var(--border-strong); }
 .gradient-dialog { width: min(600px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); overflow: auto; }
 .gradient-track-wrap { padding: 24px 12px 0; }

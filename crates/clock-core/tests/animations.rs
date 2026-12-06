@@ -593,6 +593,52 @@ fn orbit_rotates_the_custom_gradient_around_the_display() {
 }
 
 #[test]
+fn color_list_validates_and_signal_bloom_cycles_pulse_colors() {
+    let colors: ParamValue = serde_json::from_str(r##"["#FF0000","#00FF00"]"##).unwrap();
+    assert_eq!(
+        serde_json::to_string(&colors).unwrap(),
+        r##"["#FF0000","#00FF00"]"##
+    );
+    for invalid in [
+        r##"[]"##,
+        r##"["#000000"]"##,
+        r##"["#FF0000","#FF0000","#FF0000","#FF0000","#FF0000","#FF0000","#FF0000","#FF0000"]"##,
+    ] {
+        assert!(serde_json::from_str::<ParamValue>(invalid).is_err());
+    }
+    let mut config = AnimationConfig::default_for(find("signal_bloom").unwrap());
+    config.params.insert("pulse_colors".into(), colors);
+    let (animation, params) = config.resolve().unwrap();
+    let geometry = DisplayGeometry {
+        pixels: vec![PixelInfo {
+            index: 0,
+            location: PixelLocation::Spare,
+            x: 32768,
+            y: 32768,
+        }],
+    };
+    let render = |phase| {
+        let mut frame = [OFF];
+        animation.render(
+            &FrameContext {
+                geometry: &geometry,
+                mask: &[true],
+                digits: [DigitGlyph::Blank; 4],
+                colon_lit: false,
+                phase,
+            },
+            &params,
+            &mut frame,
+        );
+        frame[0]
+    };
+    assert_eq!(render(0), Color::new(255, 0, 0));
+    assert_eq!(render(360_000), Color::new(0, 255, 0));
+    assert_eq!(render(720_000), render(0));
+    assert_eq!(render(300_000), params.color(0));
+}
+
+#[test]
 fn wipe_direction_controls_spatial_axis_and_travel() {
     let mut cfg = calibrated(profiles::bedroom());
     cfg.strip.color_gamma_tenths = 10;

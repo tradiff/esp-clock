@@ -36,6 +36,25 @@ test("Orbit preview rotates the gradient in either direction and wraps", () => {
   ]);
 });
 
+test("Signal Bloom preview cycles through pulse colors", () => {
+  const { context, svg } = clock();
+  vm.runInContext(`
+    animationCatalog.push({id:"signal_bloom",params:[
+      {key:"base_color",type:"color"},{key:"pulse_colors",type:"color_list",min:1,max:7}
+    ]});
+    lastStatus.animation = {id:"signal_bloom",params:{
+      base_color:"#8000FF",pulse_colors:["#FF0000","#00FF00"]
+    }};
+  `, context);
+  const pixel = svg.children.find(p => p.attrs["data-colon"] === "0");
+  const colors = [36364, 396364, 756364].map(phase => {
+    context.paintClockPreview(phase);
+    assert.equal(pixel.attrs.class, "seg seg-on");
+    return pixel.style.fill;
+  });
+  assert.deepEqual(colors, ["#ff0000", "#00ff00", "#ff0000"]);
+});
+
 function strip() {
   let index = 0;
   return {
