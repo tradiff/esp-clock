@@ -1,5 +1,6 @@
 mod color_loop;
 mod digit_chase;
+mod orbit;
 mod solid;
 mod wipe;
 
@@ -258,6 +259,7 @@ pub static ANIMATIONS: &[&dyn Animation] = &[
     &wipe::Wipe,
     &color_loop::ColorLoop,
     &digit_chase::DigitChase,
+    &orbit::Orbit,
 ];
 
 pub fn find(id: &str) -> Option<&'static dyn Animation> {

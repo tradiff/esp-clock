@@ -1,10 +1,10 @@
 use clock_core::animation::{
-    blend_normalized, catalog, find, normalize_color, AnimationConfig, ParamValue, ANIMATIONS,
-    DEFAULT_SPEED, MAX_ANIMATION_PARAMS, MAX_SPEED, MIN_SPEED,
+    blend_normalized, catalog, find, normalize_color, AnimationConfig, FrameContext, ParamValue,
+    ANIMATIONS, DEFAULT_SPEED, MAX_ANIMATION_PARAMS, MAX_SPEED, MIN_SPEED,
 };
 use clock_core::config::{Color, Config, LastLiveState, ValidatedConfig, MIN_BRIGHTNESS};
 use clock_core::device_state::MAX_LIVE_STATE_BYTES;
-use clock_core::geometry::{DisplayGeometry, PixelLocation, Segment};
+use clock_core::geometry::{DigitGlyph, DisplayGeometry, PixelInfo, PixelLocation, Segment};
 use clock_core::render::{self, DisplayRenderer, FAULT_ORANGE, OFF};
 use clock_core::schedule::Selection;
 use clock_core::{live_journal, profiles};
@@ -101,6 +101,21 @@ fn registry_invariants_and_catalog_metadata() {
     assert_eq!(color_loop["params"].as_array().unwrap().len(), 1);
     assert_eq!(color_loop["params"][0]["key"], "colors");
     assert_eq!(color_loop["params"][0]["type"], "gradient");
+    let orbit = arr.iter().find(|a| a["id"] == "orbit").unwrap();
+    assert_eq!(orbit["name"], "Orbit");
+    assert_eq!(orbit["params"].as_array().unwrap().len(), 2);
+    assert_eq!(orbit["params"][0]["key"], "colors");
+    assert_eq!(orbit["params"][0]["type"], "gradient");
+    assert_eq!(orbit["params"][1]["key"], "direction");
+    assert_eq!(orbit["params"][1]["type"], "enum");
+    assert_eq!(orbit["params"][1]["default"], 0);
+    assert_eq!(
+        orbit["params"][1]["options"],
+        serde_json::json!([
+            {"value": 0, "label": "Counterclockwise"},
+            {"value": 1, "label": "Clockwise"}
+        ])
+    );
 }
 
 #[test]
@@ -202,6 +217,9 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
     let mut wipe = AnimationConfig::default_for(find("wipe").unwrap());
     wipe.params.remove("colors");
     assert!(wipe.validate().is_err());
+    let mut orbit = AnimationConfig::default_for(find("orbit").unwrap());
+    orbit.params.remove("direction");
+    assert!(orbit.validate().is_err());
 
     // Extra param
     assert!(anim(
@@ -489,6 +507,89 @@ fn color_loop_cycles_gradient_uniformly() {
             assert_eq!(*color, if lit { expected } else { OFF });
         }
     }
+}
+
+#[test]
+fn orbit_rotates_the_custom_gradient_around_the_display() {
+    let mut config = AnimationConfig::default_for(find("orbit").unwrap());
+    let gradient: ParamValue = serde_json::from_str(
+        r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":25,"color":"#00FF00"},{"position":50,"color":"#0000FF"},{"position":75,"color":"#FFFFFF"}]}"##,
+    )
+    .unwrap();
+    config.params.insert("colors".into(), gradient);
+    let (animation, params) = config.resolve().unwrap();
+    let ParamValue::Gradient(gradient) = gradient else {
+        unreachable!()
+    };
+    let geometry = DisplayGeometry {
+        pixels: [
+            (65535, 32768),
+            (32767, 65535),
+            (0, 32768),
+            (32768, 0),
+            (0, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (x, y))| PixelInfo {
+            index: index as u16,
+            location: PixelLocation::Spare,
+            x,
+            y,
+        })
+        .collect(),
+    };
+    let mask = [true, true, true, true, false];
+    let render = |phase| {
+        let mut out = [OFF; 5];
+        animation.render(
+            &FrameContext {
+                geometry: &geometry,
+                mask: &mask,
+                digits: [DigitGlyph::Blank; 4],
+                colon_lit: false,
+                phase,
+            },
+            &params,
+            &mut out,
+        );
+        out
+    };
+    let start = render(0);
+    for (actual, position) in start[..4].iter().zip([0, 384, 767, 1152]) {
+        assert_eq!(*actual, gradient.color_at(position));
+    }
+    assert_eq!(start[4], OFF);
+    let quarter_turn = render(384 * 592);
+    for (actual, position) in quarter_turn[..4].iter().zip([384, 768, 1151, 0]) {
+        assert_eq!(*actual, gradient.color_at(position));
+    }
+    assert_eq!(render(1536 * 592), start);
+
+    let mut clockwise = config.clone();
+    clockwise
+        .params
+        .insert("direction".into(), ParamValue::Integer(1));
+    let (_, clockwise_params) = clockwise.resolve().unwrap();
+    let mut reversed = [OFF; 5];
+    animation.render(
+        &FrameContext {
+            geometry: &geometry,
+            mask: &mask,
+            digits: [DigitGlyph::Blank; 4],
+            colon_lit: false,
+            phase: 384 * 592,
+        },
+        &clockwise_params,
+        &mut reversed,
+    );
+    for (actual, position) in reversed[..4].iter().zip([1152, 0, 383, 768]) {
+        assert_eq!(*actual, gradient.color_at(position));
+    }
+    clockwise
+        .params
+        .insert("direction".into(), ParamValue::Integer(2));
+    assert!(clockwise.validate().is_err());
 }
 
 #[test]

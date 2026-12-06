@@ -433,6 +433,16 @@ const PREVIEW_RENDERERS = {
     const color = rgbToHex(r, g, b);
     return () => color;
   },
+  orbit(animation, phase) {
+    const phaseOffset = Math.floor(phase / 592) % 1536;
+    const offset = animation.params?.direction === 1 ? (1536 - phaseOffset) % 1536 : phaseOffset;
+    return item => {
+      const x = (item.x - 32767.5) * 2.3;
+      const y = item.y - 32767.5;
+      const angle = ((Math.atan2(y, x) / (2 * Math.PI)) + 1) % 1;
+      return rgbToHex(...gradientRgb(animation.params?.colors, Math.floor(angle * 1536) + offset));
+    };
+  },
   digit_chase(animation, phase, glyphs, colonOn, colonSteps) {
     const base = hexToRgb(animation.params?.base_color || "#0044FF");
     const chase = hexToRgb(animation.params?.chase_color || "#FF0000");
