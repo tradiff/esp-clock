@@ -10,7 +10,7 @@ const PARAMS: &[ParamDef] = &[
         key: "spread",
         label: "Spread",
         kind: ParamType::Integer { min: 0, max: 100 },
-        default: ParamValue::Integer(0),
+        default: ParamValue::Integer(100),
     },
     ParamDef {
         key: "direction",

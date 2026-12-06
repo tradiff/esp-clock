@@ -58,7 +58,7 @@ test("startup preview stays unavailable until animation defaults are loaded", ()
   assert.equal(svg.attrs["aria-label"], "Animation preview unavailable");
   vm.runInContext(`animationCatalog = [{id:"wipe",params:[
     {key:"direction",default:0},{key:"spread",default:0},
-    {key:"colors",default:{stops:[{position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}
+    {key:"colors",type:"gradient",default:{stops:[{position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}
   ]}]`, context);
   context.paintClockPreview(0);
   assert.ok(svg.children.some(pixel => pixel.attrs.class === "seg seg-on"));
@@ -72,6 +72,12 @@ function clock() {
   context.fixture = strip();
   vm.runInContext(`
     config = {strip:fixture,startup_brightness:2};
+    animationCatalog = [
+      {id:"solid",params:[{key:"color",type:"color"}]},
+      {id:"wipe",params:[{key:"colors",type:"gradient"}]},
+      {id:"color_loop",params:[{key:"colors",type:"gradient"}]},
+      {id:"digit_chase",params:[]}
+    ];
     lastStatus = {
       display:{configured:true}, faults:{}, local_time:"01:11", brightness:100,
       animation:{id:"solid",speed:50,params:{color:"#FF0000"}}
@@ -80,6 +86,20 @@ function clock() {
   context.buildClockSvg();
   return { context, svg };
 }
+
+test("preview requires catalog metadata and valid gradient parameters", () => {
+  const { context, svg } = clock();
+  vm.runInContext(`lastStatus.animation = {id:"color_loop",params:{colors:null}}`, context);
+  context.paintClockPreview(0);
+  assert.equal(svg.attrs["aria-label"], "Animation preview unavailable");
+  vm.runInContext(`lastStatus.animation.params.colors = {stops:[
+    {position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}`, context);
+  context.paintClockPreview(0);
+  assert.ok(svg.children.some(pixel => pixel.attrs.class === "seg seg-on"));
+  vm.runInContext("animationCatalog = []", context);
+  context.paintClockPreview(0);
+  assert.equal(svg.attrs["aria-label"], "Animation preview unavailable");
+});
 
 test("shared geometry preserves Pixel count, range direction, lanes and colon grouping", () => {
   const { displayPixels } = preview();

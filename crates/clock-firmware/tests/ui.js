@@ -49,7 +49,7 @@ const animations = [
     id: "wipe",
     name: "Wipe",
     params: [
-      { key: "spread", label: "Spread", type: "integer", min: 0, max: 100, default: 0 },
+      { key: "spread", label: "Spread", type: "integer", min: 0, max: 100, default: 100 },
       { key: "direction", label: "Direction", type: "enum", default: 0, options: [
         { value: 0, label: "Right" }, { value: 1, label: "Left" },
         { value: 2, label: "Up" }, { value: 3, label: "Down" }
@@ -342,7 +342,7 @@ function findEnumInputs(key) {
       animation: {
         id: "wipe",
         speed: 50,
-        params: { spread: 0, direction: 0, colors: animations[1].params[2].default }
+        params: { spread: 100, direction: 0, colors: animations[1].params[2].default }
       }
     }
   }]);

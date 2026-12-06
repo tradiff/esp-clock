@@ -20,7 +20,7 @@ built-in `wipe` Animation with fixed startup parameters (`speed: 50`,
 applies the configured strip color order.
 
 Wipe and Color Loop accept a `colors` gradient Parameter with 2–7 ordered stops.
-Color Loop changes all illuminated Pixels together, like Wipe with zero spread:
+Color Loop changes all illuminated Pixels together:
 `{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}`.
 Positions are unique integers from 0–100 around a loop; 0 and 100 are the
 same point and cannot both contain stops. The last stop blends

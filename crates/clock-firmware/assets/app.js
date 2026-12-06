@@ -985,7 +985,9 @@ function paintClockPreview(phase) {
   const ps = previewState();
   if (!svg || !ps) return;
 
-  if (!ps.animation || (["wipe", "color_loop"].includes(ps.animation.id) && !validGradient(ps.animation.params?.colors))) {
+  const def = findAnimationDef(ps.animation?.id);
+  if (!ps.animation || !def || def.params.some(param =>
+    param.type === "gradient" && !validGradient(ps.animation.params?.[param.key]))) {
     for (const seg of svg.querySelectorAll?.("[data-digit], [data-colon]") || []) {
       seg.setAttribute("class", "seg");
       if (seg.style) seg.style.fill = "";
