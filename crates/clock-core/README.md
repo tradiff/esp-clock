@@ -19,6 +19,13 @@ built-in `color_loop` Animation with fixed startup parameters (`speed: 50`,
 `spread: 100`) and `startup_brightness`. The output colors are RGB; the driver
 applies the configured strip color order.
 
+Color loop accepts a `colors` gradient Parameter with 2–7 ordered stops:
+`{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}`.
+Positions are unique integers from 0–100 around a loop; 0 and 100 are the
+same point and cannot both contain stops. The last stop blends
+back to the first. Colors obey the same normalization rule as other Animation
+colors.
+
 `device_state::DeviceState` owns transactional configuration/Preset mutations,
 live-state journal coordination, debounced persistence (`LiveStateWriter`), and
 pending-verification write gating behind the narrow `BlobStore` seam (NVS in

@@ -1,0 +1,96 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function element() {
+  return {
+    children: [], parentNode: null, style: { setProperty(key, value) { this[key] = value; } }, dataset: {},
+    append(...nodes) {
+      for (const node of nodes) {
+        if (typeof node !== "object" || node === null) continue;
+        if (node.parentNode) node.parentNode.children.splice(node.parentNode.children.indexOf(node), 1);
+        node.parentNode = this;
+        this.children.push(node);
+      }
+    },
+    replaceChildren() { for (const child of this.children) child.parentNode = null; this.children = []; },
+    setAttribute(key, value) { this[key] = value; },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    focus() {}, setCustomValidity() {}, reportValidity() {},
+    get lastElementChild() { return this.children.at(-1); }
+  };
+}
+
+test("gradient dialog edits a draft, cancels, applies, and redistributes", () => {
+  const elements = new Map();
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, element());
+      return elements.get(id);
+    },
+    createElement: element
+  };
+  const context = vm.createContext({
+    document, setTimeout() {}, clearTimeout() {}, setInterval() {},
+    fetch: async () => { throw Error("offline"); }
+  });
+  const source = fs.readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");
+  vm.runInContext(source, context);
+  vm.runInContext(`
+    sendLiveNow = () => {};
+    config = {};
+    animationCatalog = [{id:"color_loop", params:[{key:"colors",label:"Colors",type:"gradient",
+      default:{stops:[{position:25,color:"#FF0000"},{position:75,color:"#0000FF"}]}}]}];
+    document.getElementById("brightness").value = "20";
+    document.getElementById("animationSpeed").value = "50";
+    document.getElementById("animationId").value = "color_loop";
+    renderParamFields(animationCatalog[0], {});
+  `, context);
+  const button = elements.get("animationParams").children[0].children[1];
+  const payload = () => vm.runInContext("currentLivePayload({strict:true}).animation.params.colors.stops", context);
+  button.onclick();
+  assert.equal(elements.get("gradientDialog").open, true);
+  assert.equal(elements.get("gradientPickerHome").children[0], elements.get("colorPicker"));
+  assert.equal(elements.get("colorPicker").parentNode, elements.get("gradientPickerHome"));
+  elements.get("colorHex").value = "#00FF00";
+  elements.get("colorHex").onchange();
+  elements.get("gradientCancel").onclick();
+  assert.equal(payload()[0].color, "#FF0000");
+  button.onclick();
+  elements.get("colorHex").value = "#00FF00";
+  elements.get("colorHex").onchange();
+  elements.get("gradientAdd").onclick();
+  elements.get("gradientRedistribute").onclick();
+  assert.deepEqual(Array.from(vm.runInContext("gradientDraft.stops.map(s => s.position).sort((a,b)=>a-b)", context)), [0, 33, 67]);
+  elements.get("gradientApply").onclick();
+  assert.equal(payload().length, 3);
+  assert.equal(payload()[0].color, "#00FF00");
+  vm.runInContext(`openColorDialog(
+    {value:"#FF0000"}, {style:{setProperty(){}}}, {textContent:""}, "Color")`, context);
+  assert.equal(elements.get("colorPickerHome").children[0], elements.get("colorPicker"));
+  assert.equal(elements.get("colorPicker").parentNode, elements.get("colorPickerHome"));
+  assert.equal(elements.get("gradientPickerHome").children.length, 0);
+  assert.equal(vm.runInContext(`rgbToHex(...gradientRgb({stops:[
+    {position:25,color:"#FF0000"},{position:75,color:"#0000FF"}
+  ]}, 0))`, context), "#fd00ff");
+  assert.equal(vm.runInContext(`PREVIEW_RENDERERS.color_loop(
+    {params:{spread:0,direction:0,colors:animationCatalog[0].params[0].default}},
+    384 * 250)({x:0,y:0})`, context), "#ff0000");
+  assert.equal(vm.runInContext(`rgbToHex(...gradientRgb({stops:[
+    {position:0,color:"#FF0000"},{position:17,color:"#FFFF00"},
+    {position:33,color:"#00FF00"},{position:50,color:"#00FFFF"},
+    {position:67,color:"#0000FF"},{position:83,color:"#FF00FF"}
+  ]}, 128))`, context), "#ff7d00");
+  const swatches = vm.runInContext(`[
+    makeSwatchChip({id:"color_loop",params:{colors:{stops:[
+      {position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}}),
+    makeSwatchChip({id:"color_loop",params:{colors:{stops:[
+      {position:0,color:"#00FF00"},{position:50,color:"#FFFFFF"}]}}})
+  ]`, context);
+  assert.notEqual(swatches[0].style["--swatch"], swatches[1].style["--swatch"]);
+  assert.match(swatches[0].style["--swatch"], /^linear-gradient/);
+  assert.equal(vm.runInContext(`validGradient({stops:[null,{position:50,color:"#FFFFFF"}]})`, context), false);
+});

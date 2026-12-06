@@ -243,7 +243,8 @@
       <span id="colorPreview" class="color-preview-swatch"></span>
       <span>Selected color <strong id="colorPreviewValue"></strong></span>
     </div>
-    <div class="color-controls">
+    <div id="colorPickerHome">
+    <div id="colorPicker" class="color-controls">
       <div>
         <div class="color-control-label"><label for="colorHue">Hue</label><output id="colorHueValue"></output></div>
         <input id="colorHue" class="color-hue" type="range" min="0" max="359" value="0">
@@ -258,11 +259,31 @@
         <p id="colorError" class="inline-error" role="alert" hidden></p>
       </div>
     </div>
+    </div>
     <div class="dialog-actions">
       <button type="button" id="colorCancel" class="btn-ghost">Cancel</button>
       <button type="submit" class="btn-primary">Use color</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="gradientDialog" class="dialog gradient-dialog" aria-labelledby="gradientTitle">
+  <div class="dialog-body">
+    <h2 id="gradientTitle">Edit colors</h2>
+    <div class="gradient-track-wrap">
+      <div id="gradientTrack" class="gradient-track" role="group" aria-label="Gradient color stops"></div>
+      <div class="gradient-scale" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+    </div>
+    <div class="gradient-toolbar"><button type="button" id="gradientRedistribute" class="btn-secondary">Redistribute</button><button type="button" id="gradientAdd" class="btn-secondary">Add color</button></div>
+    <div class="gradient-editor">
+      <div class="gradient-editor-head"><div class="gradient-selected"><span id="gradientSelectedSwatch" class="swatch-chip"></span><strong id="gradientSelectedLabel"></strong></div><button type="button" id="gradientRemove" class="btn-ghost">Remove color</button></div>
+      <div class="gradient-fields">
+        <div id="gradientPickerHome"></div>
+        <div><label for="gradientPosition">Position (%)</label><input id="gradientPosition" class="num-input" type="number" min="0" max="100" step="1"></div>
+      </div>
+    </div>
+    <div class="dialog-actions"><button type="button" id="gradientCancel" class="btn-ghost">Cancel</button><button type="button" id="gradientApply" class="btn-primary">Use gradient</button></div>
+  </div>
 </dialog>
 
 <dialog id="confirmDialog" class="dialog">

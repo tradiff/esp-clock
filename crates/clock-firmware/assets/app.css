@@ -640,6 +640,22 @@ input[type="range"] {
   gap: 0.3rem;
 }
 
+.gradient-summary { flex: 1; min-width: 0; height: 30px; border-radius: 6px; border: 1px solid var(--border-strong); }
+.gradient-dialog { width: min(600px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); overflow: auto; }
+.gradient-track-wrap { padding: 24px 12px 0; }
+.gradient-track { position: relative; height: 38px; border-radius: 8px; touch-action: none; }
+.gradient-stop { position: absolute; top: 50%; z-index: 1; width: 28px; min-width: 28px; height: 54px; padding: 0; border: 2px solid #a4a9ad; border-radius: 11px; background: var(--stop); transform: translate(-50%, -50%); cursor: grab; touch-action: none; }
+.gradient-stop[aria-pressed="true"] { z-index: 2; border: 3px solid white; box-shadow: 0 0 0 2px var(--surface); }
+.gradient-stop:hover:not(:disabled) { background: var(--stop); }
+.gradient-stop:active { cursor: grabbing; }
+.gradient-scale { display: flex; justify-content: space-between; margin-top: 15px; color: var(--text-muted); font-size: 0.75rem; }
+.gradient-toolbar, .gradient-editor-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.gradient-toolbar { margin-top: 18px; }
+.gradient-editor { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
+.gradient-editor-head { margin-bottom: 18px; }
+.gradient-selected { display: flex; align-items: center; gap: 10px; }
+.gradient-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+
 .enum-field {
   margin: 0;
   padding: 0;

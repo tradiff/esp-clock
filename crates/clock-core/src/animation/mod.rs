@@ -20,6 +20,7 @@ pub const STARTUP_SPREAD: i32 = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamType {
     Color,
+    Gradient,
     Integer { min: i32, max: i32 },
     Enum { options: &'static [EnumOption] },
 }
@@ -31,31 +32,166 @@ pub struct EnumOption {
 }
 
 const DIRECTIONS: &[EnumOption] = &[
-    EnumOption { value: 0, label: "Right" },
-    EnumOption { value: 1, label: "Left" },
-    EnumOption { value: 2, label: "Up" },
-    EnumOption { value: 3, label: "Down" },
+    EnumOption {
+        value: 0,
+        label: "Right",
+    },
+    EnumOption {
+        value: 1,
+        label: "Left",
+    },
+    EnumOption {
+        value: 2,
+        label: "Up",
+    },
+    EnumOption {
+        value: 3,
+        label: "Down",
+    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ParamValue {
     Color(Color),
+    Gradient(Gradient),
     Integer(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradientStop {
+    pub position: u8,
+    pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "GradientInput", into = "GradientInput")]
+pub struct Gradient {
+    stops: [GradientStop; 7],
+    len: u8,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GradientInput {
+    stops: Vec<GradientStop>,
+}
+
+impl TryFrom<GradientInput> for Gradient {
+    type Error = &'static str;
+
+    fn try_from(input: GradientInput) -> std::result::Result<Self, Self::Error> {
+        if !(2..=7).contains(&input.stops.len()) {
+            return Err("gradient requires 2 to 7 stops");
+        }
+        if input.stops.iter().any(|s| s.position > 100)
+            || (input.stops.first().is_some_and(|s| s.position == 0)
+                && input.stops.last().is_some_and(|s| s.position == 100))
+        {
+            return Err(
+                "gradient positions must be 0 to 100, with only one stop at the loop boundary",
+            );
+        }
+        if input
+            .stops
+            .windows(2)
+            .any(|s| s[0].position >= s[1].position)
+        {
+            return Err("gradient positions must be strictly increasing");
+        }
+        if input.stops.iter().any(|s| !s.color.is_normalized()) {
+            return Err("gradient colors must have a channel at 255");
+        }
+        let mut stops = [GradientStop {
+            position: 0,
+            color: Color::new(255, 0, 0),
+        }; 7];
+        stops[..input.stops.len()].copy_from_slice(&input.stops);
+        Ok(Self {
+            stops,
+            len: input.stops.len() as u8,
+        })
+    }
+}
+
+impl From<Gradient> for GradientInput {
+    fn from(gradient: Gradient) -> Self {
+        Self {
+            stops: gradient.stops[..gradient.len as usize].to_vec(),
+        }
+    }
+}
+
+pub const RAINBOW: Gradient = Gradient {
+    stops: [
+        GradientStop {
+            position: 0,
+            color: Color::new(255, 0, 0),
+        },
+        GradientStop {
+            position: 17,
+            color: Color::new(255, 255, 0),
+        },
+        GradientStop {
+            position: 33,
+            color: Color::new(0, 255, 0),
+        },
+        GradientStop {
+            position: 50,
+            color: Color::new(0, 255, 255),
+        },
+        GradientStop {
+            position: 67,
+            color: Color::new(0, 0, 255),
+        },
+        GradientStop {
+            position: 83,
+            color: Color::new(255, 0, 255),
+        },
+        GradientStop {
+            position: 0,
+            color: Color::new(255, 0, 0),
+        },
+    ],
+    len: 6,
+};
+
+impl Gradient {
+    pub fn color_at(self, hue: u16) -> Color {
+        let stops = &self.stops[..self.len as usize];
+        let position = u32::from(hue % 1536) * 100;
+        let next = stops
+            .iter()
+            .position(|s| u32::from(s.position) * 1536 > position)
+            .unwrap_or(0);
+        let prev = (next + stops.len() - 1) % stops.len();
+        let start = i64::from(stops[prev].position) * 1536;
+        let mut end = i64::from(stops[next].position) * 1536;
+        let mut at = i64::from(position);
+        if next == 0 {
+            end += 100 * 1536;
+        }
+        if at < start {
+            at += 100 * 1536;
+        }
+        let t = ((at - start) * 65535 / (end - start)) as u16;
+        blend_normalized(stops[prev].color, stops[next].color, t)
+    }
 }
 
 impl ParamValue {
     pub fn as_color(self) -> Option<Color> {
         match self {
             Self::Color(c) => Some(c),
-            Self::Integer(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_integer(self) -> Option<i32> {
         match self {
             Self::Integer(n) => Some(n),
-            Self::Color(_) => None,
+            _ => None,
         }
     }
 }
@@ -75,13 +211,6 @@ pub struct ResolvedParams {
 }
 
 impl ResolvedParams {
-    pub fn from_slice(items: &[ParamValue]) -> Self {
-        let mut values = [ParamValue::Integer(0); MAX_ANIMATION_PARAMS];
-        let len = items.len().min(MAX_ANIMATION_PARAMS);
-        values[..len].copy_from_slice(&items[..len]);
-        Self { values, len }
-    }
-
     pub fn color(&self, index: usize) -> Color {
         debug_assert!(index < self.len);
         self.values[index].as_color().expect("expected color param")
@@ -92,6 +221,13 @@ impl ResolvedParams {
         self.values[index]
             .as_integer()
             .expect("expected integer param")
+    }
+
+    pub fn gradient(&self, index: usize) -> Gradient {
+        match self.values[index] {
+            ParamValue::Gradient(gradient) => gradient,
+            _ => panic!("expected gradient param"),
+        }
     }
 }
 
@@ -129,12 +265,22 @@ pub fn find(id: &str) -> Option<&'static dyn Animation> {
 }
 
 pub fn startup_animation() -> (&'static dyn Animation, ResolvedParams) {
+    let animation = &color_loop::ColorLoop;
+    let defs = animation.params();
+    let mut values = [ParamValue::Integer(0); MAX_ANIMATION_PARAMS];
+    for (value, def) in values.iter_mut().zip(defs) {
+        *value = if def.key == "spread" {
+            ParamValue::Integer(STARTUP_SPREAD)
+        } else {
+            def.default
+        };
+    }
     (
-        &color_loop::ColorLoop,
-        ResolvedParams::from_slice(&[
-            ParamValue::Integer(STARTUP_SPREAD),
-            ParamValue::Integer(0),
-        ]),
+        animation,
+        ResolvedParams {
+            values,
+            len: defs.len(),
+        },
     )
 }
 
@@ -203,6 +349,7 @@ impl AnimationConfig {
                         ));
                     }
                 }
+                (ParamType::Gradient, ParamValue::Gradient(_)) => {}
                 (ParamType::Integer { min, max }, ParamValue::Integer(n)) => {
                     if !(min..=max).contains(&n) {
                         return Err(format!(
@@ -213,7 +360,10 @@ impl AnimationConfig {
                 }
                 (ParamType::Enum { options }, ParamValue::Integer(n)) => {
                     if !options.iter().any(|option| option.value == n) {
-                        return Err(format!("invalid value for animation parameter '{}'", def.key));
+                        return Err(format!(
+                            "invalid value for animation parameter '{}'",
+                            def.key
+                        ));
                     }
                 }
                 _ => {
@@ -279,6 +429,15 @@ pub fn catalog() -> Vec<AnimationMeta> {
                         options: None,
                         default: def.default,
                     },
+                    ParamType::Gradient => ParamMeta {
+                        key: def.key,
+                        label: def.label,
+                        kind: "gradient",
+                        min: None,
+                        max: None,
+                        options: None,
+                        default: def.default,
+                    },
                     ParamType::Integer { min, max } => ParamMeta {
                         key: def.key,
                         label: def.label,
@@ -301,20 +460,6 @@ pub fn catalog() -> Vec<AnimationMeta> {
                 .collect(),
         })
         .collect()
-}
-
-/// Converts a hue in `0..1536` to a normalized RGB color (max channel is always 255).
-pub fn hue_to_rgb(hue: u16) -> Color {
-    let hue = hue % 1536;
-    let x = (hue % 256) as u8;
-    match hue / 256 {
-        0 => Color::new(255, x, 0),
-        1 => Color::new(255 - x, 255, 0),
-        2 => Color::new(0, 255, x),
-        3 => Color::new(0, 255 - x, 255),
-        4 => Color::new(x, 0, 255),
-        _ => Color::new(255, 0, 255 - x),
-    }
 }
 
 /// Scales a nonblack RGB color so its maximum channel is 255.

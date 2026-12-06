@@ -42,10 +42,27 @@ class Element {
   replaceChildren() { this.children = []; }
   appendChild(child) { this.children.push(child); }
   querySelectorAll(selector) {
+    if (selector === "[data-digit], [data-colon]") return this.children;
     return this.children.filter(child => selector === "[data-digit]"
       ? child.attrs["data-digit"] !== undefined : child.attrs["data-colon"] !== undefined);
   }
 }
+
+test("startup preview stays unavailable until animation defaults are loaded", () => {
+  const { context, svg } = clock();
+  context.paintClockPreview(0);
+  assert.ok(svg.children.some(pixel => pixel.attrs.class === "seg seg-on"));
+  vm.runInContext('lastStatus.local_time = null; animationCatalog = []', context);
+  context.paintClockPreview(0);
+  assert.ok(svg.children.every(pixel => pixel.attrs.class === "seg"));
+  assert.equal(svg.attrs["aria-label"], "Animation preview unavailable");
+  vm.runInContext(`animationCatalog = [{id:"color_loop",params:[
+    {key:"direction",default:0},{key:"spread",default:0},
+    {key:"colors",default:{stops:[{position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}
+  ]}]`, context);
+  context.paintClockPreview(0);
+  assert.ok(svg.children.some(pixel => pixel.attrs.class === "seg seg-on"));
+});
 
 function clock() {
   const context = preview();
@@ -194,7 +211,8 @@ test("top preview refreshes changed layouts and renders gradients and chase with
   context.buildClockSvg();
   assert.equal(svg.children.length, 128);
   assert.notEqual(svg.children[0], first);
-  vm.runInContext('lastStatus.animation = {id:"color_loop",params:{spread:100,direction:0}}', context);
+  vm.runInContext(`lastStatus.animation = {id:"color_loop",params:{spread:100,direction:0,
+    colors:{stops:[{position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}}`, context);
   context.paintClockPreview(0);
   const segment = () => svg.children.filter(p => p.attrs["data-digit"] === "1" && p.attrs["data-seg"] === "1");
   const horizontal = () => svg.children.filter(p => p.attrs["data-digit"] === "1" && p.attrs["data-seg"] === "0");

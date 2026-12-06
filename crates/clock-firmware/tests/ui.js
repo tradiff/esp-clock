@@ -53,7 +53,12 @@ const animations = [
       { key: "direction", label: "Direction", type: "enum", default: 0, options: [
         { value: 0, label: "Right" }, { value: 1, label: "Left" },
         { value: 2, label: "Up" }, { value: 3, label: "Down" }
-      ] }
+      ] },
+      { key: "colors", label: "Colors", type: "gradient", default: { stops: [
+        { position: 0, color: "#FF0000" }, { position: 17, color: "#FFFF00" },
+        { position: 33, color: "#00FF00" }, { position: 50, color: "#00FFFF" },
+        { position: 67, color: "#0000FF" }, { position: 83, color: "#FF00FF" }
+      ] } }
     ]
   },
   {
@@ -187,9 +192,13 @@ function findEnumInputs(key) {
   vm.runInContext("paintClockPreview(0)", context);
   assert.equal(segment.style.fill.toLowerCase(), "#6600ff");
   config.strip.color_gamma_tenths = 28;
-  status.animation = { id: "color_loop", speed: 50, params: { spread: 0, direction: 0 } };
+  status.animation = { id: "color_loop", speed: 50, params: { spread: 0, direction: 0, colors: { stops: [
+    { position: 0, color: "#FF0000" }, { position: 17, color: "#FFFF00" },
+    { position: 33, color: "#00FF00" }, { position: 50, color: "#00FFFF" },
+    { position: 67, color: "#0000FF" }, { position: 83, color: "#FF00FF" }
+  ] } } };
   vm.runInContext("paintClockPreview(25500)", context);
-  assert.equal(segment.style.fill.toLowerCase(), "#ff1400");
+  assert.equal(segment.style.fill.toLowerCase(), "#ff1300");
   status.faults.stale_ntp = true;
   vm.runInContext("paintClockPreview(0)", context);
   assert.equal(colon.attrs.class, "seg seg-fault");

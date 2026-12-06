@@ -1,6 +1,6 @@
 use clock_core::animation::{
-    blend_normalized, catalog, find, hue_to_rgb, normalize_color, AnimationConfig, ParamValue,
-    ANIMATIONS, DEFAULT_SPEED, MAX_ANIMATION_PARAMS, MAX_SPEED, MIN_SPEED,
+    blend_normalized, catalog, find, normalize_color, AnimationConfig, ParamValue, ANIMATIONS,
+    DEFAULT_SPEED, MAX_ANIMATION_PARAMS, MAX_SPEED, MIN_SPEED,
 };
 use clock_core::config::{Color, Config, LastLiveState, ValidatedConfig, MIN_BRIGHTNESS};
 use clock_core::device_state::MAX_LIVE_STATE_BYTES;
@@ -18,6 +18,12 @@ fn calibrated(mut config: Config) -> Config {
 
 fn anim(id: &str, speed: u8, pairs: &[(&str, ParamValue)]) -> AnimationConfig {
     let mut params = BTreeMap::new();
+    if id == "color_loop" {
+        params.insert(
+            "colors".into(),
+            ParamValue::Gradient(clock_core::animation::RAINBOW),
+        );
+    }
     for &(k, v) in pairs {
         params.insert(k.into(), v);
     }
@@ -110,9 +116,9 @@ fn parameter_values_round_trip_and_reject_invalid_json_types() {
 }
 
 #[test]
-fn existing_numeric_direction_settings_remain_valid() {
+fn animation_settings_round_trip() {
     for json in [
-        r##"{"id":"color_loop","speed":50,"params":{"spread":64,"direction":0}}"##,
+        r##"{"id":"color_loop","speed":50,"params":{"spread":64,"direction":0,"colors":{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}}}"##,
         r##"{"id":"wipe","speed":49,"params":{"color_a":"#BD8AFF","color_b":"#ACE6FF","direction":3}}"##,
     ] {
         let animation: AnimationConfig = serde_json::from_str(json).unwrap();
@@ -122,6 +128,53 @@ fn existing_numeric_direction_settings_remain_valid() {
             serde_json::from_str::<serde_json::Value>(json).unwrap()
         );
     }
+}
+
+#[test]
+fn gradient_stops_validate_round_trip_and_wrap() {
+    let json =
+        r##"{"stops":[{"position":25,"color":"#FF0000"},{"position":75,"color":"#0000FF"}]}"##;
+    let value: ParamValue = serde_json::from_str(json).unwrap();
+    assert_eq!(serde_json::to_string(&value).unwrap(), json);
+    let ParamValue::Gradient(gradient) = value else {
+        panic!("expected gradient")
+    };
+    assert_eq!(gradient.color_at(384), Color::new(255, 0, 0));
+    assert_eq!(gradient.color_at(1152), Color::new(0, 0, 255));
+    assert_eq!(gradient.color_at(0), Color::new(253, 0, 255));
+    assert_eq!(gradient.color_at(0), gradient.color_at(1536));
+    let boundary: ParamValue = serde_json::from_str(
+        r##"{"stops":[{"position":50,"color":"#FF0000"},{"position":100,"color":"#0000FF"}]}"##,
+    )
+    .unwrap();
+    let ParamValue::Gradient(boundary) = boundary else {
+        panic!("expected gradient")
+    };
+    assert_eq!(boundary.color_at(0), Color::new(0, 0, 255));
+    assert_eq!(boundary.color_at(768), Color::new(255, 0, 0));
+    for json in [
+        r##"{"stops":[{"position":0,"color":"#FF0000"}]}"##,
+        r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":0,"color":"#0000FF"}]}"##,
+        r##"{"stops":[{"position":2,"color":"#FF0000"},{"position":1,"color":"#0000FF"}]}"##,
+        r##"{"stops":[{"position":0,"color":"#000000"},{"position":1,"color":"#0000FF"}]}"##,
+        r##"{"stops":[{"position":0,"color":"#AA0000"},{"position":1,"color":"#0000FF"}]}"##,
+        r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":100,"color":"#0000FF"}]}"##,
+        r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":101,"color":"#0000FF"}]}"##,
+        r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":1,"color":"#0000FF"},{"position":2,"color":"#0000FF"},{"position":3,"color":"#0000FF"},{"position":4,"color":"#0000FF"},{"position":5,"color":"#0000FF"},{"position":6,"color":"#0000FF"},{"position":7,"color":"#0000FF"}]}"##,
+    ] {
+        assert!(serde_json::from_str::<ParamValue>(json).is_err(), "{json}");
+    }
+}
+
+#[test]
+fn startup_uses_color_loop_defaults_with_startup_spread() {
+    use clock_core::animation::{startup_animation, STARTUP_SPREAD};
+    let (animation, startup) = startup_animation();
+    let (_, defaults) = AnimationConfig::default_for(animation).resolve().unwrap();
+    assert_eq!(startup.integer(0), STARTUP_SPREAD);
+    assert_eq!(startup.integer(1), defaults.integer(1));
+    assert_eq!(startup.gradient(2), defaults.gradient(2));
+    assert_eq!(startup.gradient(2).color_at(128), Color::new(255, 125, 0));
 }
 
 #[test]
@@ -138,6 +191,9 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
 
     // Missing param
     assert!(anim("solid", 50, &[]).validate().is_err());
+    let mut color_loop = AnimationConfig::default_for(find("color_loop").unwrap());
+    color_loop.params.remove("colors");
+    assert!(color_loop.validate().is_err());
 
     // Extra param
     assert!(anim(
@@ -338,10 +394,6 @@ fn geometry_ordering_spares_and_reversed_lanes() {
 
 #[test]
 fn color_helpers_stay_normalized_and_nonblack() {
-    for h in 0..1536u16 {
-        let c = hue_to_rgb(h);
-        assert!(c.is_normalized(), "hue {h} not normalized: {c:?}");
-    }
     assert_eq!(normalize_color(OFF), None);
     assert_eq!(
         normalize_color(Color::new(50, 100, 25)),

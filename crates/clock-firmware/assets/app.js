@@ -21,11 +21,10 @@ const CHASE_PATHS = {
   hyphen: [[6, false]]
 };
 
-const STARTUP_ANIMATION = { id: "color_loop", speed: 50, params: { spread: 100, direction: 0 } };
-
 let config = null;
 let animationCatalog = [];
 let renderedFormAnimId = null;
+const gradientControls = new Map();
 let lastStatus = null;
 let lastConfigEpoch = null;
 let refreshing = null;
@@ -154,6 +153,14 @@ function defaultAnimationConfig(def) {
   return { id: def.id, speed: 50, params };
 }
 
+function startupAnimation() {
+  const def = findAnimationDef("color_loop");
+  if (!def) return null;
+  const animation = defaultAnimationConfig(def);
+  animation.params.spread = 100;
+  return animation;
+}
+
 function firstColorParam(animation) {
   if (!animation || !animation.params) return null;
   const def = findAnimationDef(animation.id);
@@ -175,6 +182,7 @@ function animationText(animation) {
   const values = def
     ? def.params.map(p => {
       const value = params[p.key];
+      if (p.type === "gradient") return value ? `${value.stops.length} colors` : null;
       return p.type === "enum" ? p.options.find(option => option.value === value)?.label ?? value : value;
     }).filter(v => v !== undefined).join(", ")
     : Object.values(params).join(", ");
@@ -197,6 +205,7 @@ function normalizeHexColor(raw) {
 }
 
 let colorTarget = null;
+let colorPickerOnChange = null;
 
 function colorFromHueSaturation(hue, saturation) {
   const chroma = saturation / 100;
@@ -230,6 +239,8 @@ function setColorPicker(hex, syncControls = true) {
 
 function openColorDialog(input, dot, value, label) {
   colorTarget = { input, dot, value };
+  colorPickerOnChange = null;
+  $("colorPickerHome").append($("colorPicker"));
   $("colorTitle").textContent = `Choose ${label.toLowerCase()}`;
   setColorPicker(normalizeHexColor(input.value));
   $("colorDialog").showModal();
@@ -263,18 +274,6 @@ function gammaCorrectColor(hex, gammaTenths) {
   return rgbToHex(...hexToRgb(hex).map(channel => Math.round((channel / 255) ** gamma * 255)));
 }
 
-function hueToRgb(hue) {
-  const h = ((Math.floor(hue) % 1536) + 1536) % 1536;
-  const x = h % 256;
-  const sector = Math.floor(h / 256);
-  if (sector === 0) return [255, x, 0];
-  if (sector === 1) return [255 - x, 255, 0];
-  if (sector === 2) return [0, 255, x];
-  if (sector === 3) return [0, 255 - x, 255];
-  if (sector === 4) return [x, 0, 255];
-  return [255, 0, 255 - x];
-}
-
 function blendNormalizedRgb(a, b, t) {
   if (t <= 0) return a;
   if (t >= 1) return b;
@@ -284,6 +283,131 @@ function blendNormalizedRgb(a, b, t) {
   const m = Math.max(r, g, bl);
   if (m <= 0) return [255, 255, 255];
   return [(r * 255) / m, (g * 255) / m, (bl * 255) / m];
+}
+
+function validGradient(gradient) {
+  const stops = gradient?.stops;
+  if (!Array.isArray(stops) || stops.length < 2 || stops.length > 7) return false;
+  if (stops[0]?.position === 0 && stops.at(-1)?.position === 100) return false;
+  return stops.every((stop, i) => {
+    if (!stop || !Number.isInteger(stop.position) || stop.position < 0 || stop.position > 100 ||
+        (i && stops[i - 1].position >= stop.position) ||
+        typeof stop.color !== "string" || !/^#[0-9a-f]{6}$/i.test(stop.color)) return false;
+    return Math.max(...hexToRgb(stop.color)) === 255;
+  });
+}
+
+function gradientRgb(gradient, hue) {
+  const stops = gradient.stops;
+  const at = ((Math.floor(hue) % 1536) + 1536) % 1536 * 100;
+  let next = stops.findIndex(stop => stop.position * 1536 > at);
+  if (next < 0) next = 0;
+  const prev = (next + stops.length - 1) % stops.length;
+  const start = stops[prev].position * 1536;
+  const end = stops[next].position * 1536 + (next === 0 ? 100 * 1536 : 0);
+  const current = at < start ? at + 100 * 1536 : at;
+  const t = Math.floor((current - start) * 65535 / (end - start)) / 65535;
+  // Match the firmware's integer blend before normalization.
+  const a = hexToRgb(stops[prev].color), b = hexToRgb(stops[next].color);
+  const mixed = a.map((channel, i) => Math.floor((channel * (1 - t) + b[i] * t) + 0.5));
+  const max = Math.max(...mixed);
+  return mixed.map(channel => Math.floor((channel * 255 + Math.floor(max / 2)) / max));
+}
+
+function gradientBackground(stops) {
+  const colors = Array.from({ length: 129 }, (_, i) =>
+    `${rgbToHex(...gradientRgb({ stops }, i * 12))} ${i * 100 / 128}%`);
+  return `linear-gradient(to right, ${colors.join(",")})`;
+}
+
+function animationSwatch(animation) {
+  const def = findAnimationDef(animation?.id);
+  const gradientKey = def?.params.find(param => param.type === "gradient")?.key;
+  const gradient = animation?.params?.[gradientKey];
+  if (validGradient(gradient)) return gradientBackground(gradient.stops);
+  return firstColorParam(animation);
+}
+
+function paintGradientSummary(control) {
+  control.preview.style.background = gradientBackground(control.stops);
+}
+
+let gradientDraft = null;
+
+function openGradientDialog(control) {
+  const stops = control.stops.map(stop => ({ ...stop }));
+  gradientDraft = { control, stops, selected: stops[0] };
+  $("gradientPickerHome").append($("colorPicker"));
+  colorPickerOnChange = color => {
+    gradientDraft.selected.color = color;
+    paintGradientEditor();
+  };
+  drawGradientStops();
+  selectGradientStop(stops[0]);
+  $("gradientDialog").showModal();
+}
+
+function selectGradientStop(stop) {
+  gradientDraft.selected = stop;
+  setColorPicker(stop.color);
+  paintGradientEditor();
+}
+
+function paintGradientEditor() {
+  const { stops, selected } = gradientDraft;
+  const ordered = [...stops].sort((a, b) => a.position - b.position);
+  $("gradientTrack").style.background = gradientBackground(ordered);
+  $("gradientSelectedSwatch").style.setProperty("--swatch", selected.color);
+  $("gradientSelectedLabel").textContent = `Color ${ordered.indexOf(selected) + 1}`;
+  $("gradientPosition").value = selected.position;
+  $("gradientAdd").disabled = stops.length >= 7;
+  $("gradientRemove").disabled = stops.length <= 2;
+  for (const button of $("gradientTrack").children) {
+    const stop = button.gradientStop;
+    button.style.left = `${stop.position}%`;
+    button.style.setProperty("--stop", stop.color);
+    button.setAttribute("aria-pressed", String(stop === selected));
+    button.setAttribute("aria-label", `Color ${ordered.indexOf(stop) + 1}, ${stop.color}, position ${stop.position}%`);
+  }
+}
+
+function moveGradientStop(stop, position) {
+  position = Math.max(0, Math.min(100, Math.round(position)));
+  if (gradientDraft.stops.some(other => other !== stop && other.position % 100 === position % 100)) return false;
+  stop.position = position;
+  paintGradientEditor();
+  return true;
+}
+
+function drawGradientStops() {
+  const track = $("gradientTrack");
+  track.replaceChildren();
+  for (const stop of gradientDraft.stops) {
+    const button = makeEl("button", "gradient-stop");
+    button.type = "button";
+    button.gradientStop = stop;
+    button.onpointerdown = event => {
+      event.preventDefault();
+      selectGradientStop(stop);
+      button.focus();
+      button.setPointerCapture(event.pointerId);
+      button.onpointermove = e => {
+        const box = track.getBoundingClientRect();
+        moveGradientStop(stop, (e.clientX - box.left) / box.width * 100);
+      };
+      button.onpointerup = button.onpointercancel = () => { button.onpointermove = null; };
+    };
+    button.onclick = () => selectGradientStop(stop);
+    button.onkeydown = event => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      selectGradientStop(stop);
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      let position = event.key === "Home" ? 0 : event.key === "End" ? 100 : stop.position + direction * (event.shiftKey ? 10 : 1);
+      while (position >= 0 && position <= 100 && !moveGradientStop(stop, position)) position += direction;
+    };
+    appendTo(track, button);
+  }
 }
 
 // Client-side preview renderers mirroring crates/clock-core/src/animation/*.rs
@@ -296,10 +420,11 @@ const PREVIEW_RENDERERS = {
     const baseHue = Math.floor(phase / 250) % 1536;
     const spread = Number(animation.params?.spread || 0);
     const dir = Number(animation.params?.direction || 0);
+    const gradient = animation.params?.colors;
     return item => {
       const axis = dir === 0 ? item.x : dir === 1 ? 65535 - item.x : dir === 2 ? 65535 - item.y : item.y;
       const offset = Math.floor((axis * spread * 1536) / (65535 * 100)) % 1536;
-      const [r, g, b] = hueToRgb(baseHue + 1536 - offset);
+      const [r, g, b] = gradientRgb(gradient, baseHue + 1536 - offset);
       return rgbToHex(r, g, b);
     };
   },
@@ -397,7 +522,7 @@ function wireRangeSlider({ range, number, valueText }) {
   range.onchange = () => {
     number.value = range.value;
     updateAria(range.value);
-    return sendLiveNow({ strict: true, syncColor: true });
+    return sendLiveNow({ strict: true });
   };
   number.oninput = () => {
     range.value = number.value;
@@ -407,7 +532,7 @@ function wireRangeSlider({ range, number, valueText }) {
   number.onchange = () => {
     range.value = number.value;
     updateAria(number.value);
-    return sendLiveNow({ strict: true, syncColor: true });
+    return sendLiveNow({ strict: true });
   };
 
   return {
@@ -507,6 +632,7 @@ function renderParamFields(def, values) {
   if (!container) return;
   container.replaceChildren();
   enumControls.clear();
+  gradientControls.clear();
   renderedFormAnimId = def ? def.id : null;
   if (!def || !def.params || !def.params.length) {
     setHidden(wrap, true);
@@ -517,6 +643,25 @@ function renderParamFields(def, values) {
   for (const p of def.params) {
     const inputId = paramInputId(p.key);
     const rawVal = values && values[p.key] !== undefined ? values[p.key] : p.default;
+
+    if (p.type === "gradient") {
+      const row = makeEl("div", "param-row");
+      const label = makeEl("label", "", p.label);
+      label.htmlFor = inputId;
+      const button = makeEl("button", "color-trigger");
+      button.type = "button";
+      button.id = inputId;
+      button.dataset.liveControl = "1";
+      const preview = makeEl("span", "gradient-summary");
+      appendTo(button, preview, makeEl("span", "color-trigger-action", "Edit"));
+      const control = { stops: rawVal.stops.map(stop => ({ ...stop })), preview };
+      gradientControls.set(p.key, control);
+      paintGradientSummary(control);
+      button.onclick = () => openGradientDialog(control);
+      appendTo(row, label, button);
+      appendTo(container, row);
+      continue;
+    }
 
     if (p.type === "enum") {
       const field = makeEl("fieldset", "param-row enum-field");
@@ -531,7 +676,7 @@ function renderParamFields(def, values) {
         input.value = String(option.value);
         input.checked = option.value === rawVal;
         input.dataset.liveControl = "1";
-        input.onchange = () => sendLiveNow({ strict: true, syncColor: true });
+        input.onchange = () => sendLiveNow({ strict: true });
         inputs.push(input);
         appendTo(label, input, makeEl("span", "", option.label));
         appendTo(options, label);
@@ -589,7 +734,7 @@ function syncAnimationForm(animation) {
   setLiveError("");
 }
 
-function currentLivePayload({ strict = false, syncColor = true } = {}) {
+function currentLivePayload({ strict = false } = {}) {
   const bEl = $("brightness");
   if (!bEl || bEl.value === "") {
     if (strict) throw Error("Enter a Brightness value");
@@ -626,6 +771,15 @@ function currentLivePayload({ strict = false, syncColor = true } = {}) {
 
   const params = {};
   for (const p of def.params || []) {
+    if (p.type === "gradient") {
+      const controls = gradientControls.get(p.key);
+      if (!controls || controls.stops.length < 2 || controls.stops.length > 7) {
+        if (strict) throw Error(`${p.label} needs 2 to 7 colors`);
+        return null;
+      }
+      params[p.key] = { stops: controls.stops.map(stop => ({ ...stop })) };
+      continue;
+    }
     if (p.type === "enum") {
       const selected = enumControls.get(p.key)?.find(input => input.checked);
       const value = selected ? Number(selected.value) : NaN;
@@ -650,7 +804,6 @@ function currentLivePayload({ strict = false, syncColor = true } = {}) {
         if (strict) throw Error(`${p.label}: ${e.message}`);
         return null;
       }
-      if (syncColor) input.value = normalized;
       params[p.key] = normalized;
     } else {
       const n = Number(raw);
@@ -706,14 +859,14 @@ async function flushLiveQueue() {
   return liveFlushPromise;
 }
 
-function sendLiveNow({ strict = false, syncColor = true } = {}) {
+function sendLiveNow({ strict = false } = {}) {
   if (liveDebounceTimer) {
     clearTimeout(liveDebounceTimer);
     liveDebounceTimer = null;
   }
   let payload;
   try {
-    payload = currentLivePayload({ strict, syncColor });
+    payload = currentLivePayload({ strict });
   } catch (error) {
     if (strict) {
       setLiveError(error.message);
@@ -732,11 +885,11 @@ function scheduleLiveSend(delayMs = 90) {
   renderClockPreview();
   if (liveDebounceTimer) clearTimeout(liveDebounceTimer);
   if (delayMs <= 0 || typeof setTimeout !== "function") {
-    return sendLiveNow({ strict: false, syncColor: true });
+    return sendLiveNow({ strict: false });
   }
   liveDebounceTimer = setTimeout(() => {
     liveDebounceTimer = null;
-    sendLiveNow({ strict: false, syncColor: true });
+    sendLiveNow({ strict: false });
   }, delayMs);
   return Promise.resolve();
 }
@@ -829,14 +982,14 @@ function previewState() {
   let brightness = status.brightness ?? config?.startup_brightness ?? 1;
   if (isLiveBusy() && local) {
     try {
-      const draft = currentLivePayload({ strict: false, syncColor: false });
+      const draft = currentLivePayload({ strict: false });
       if (draft) {
         animation = draft.animation;
         brightness = draft.brightness;
       }
     } catch (_) {}
   }
-  const effectiveAnimation = local ? (animation || config?.default_animation || STARTUP_ANIMATION) : STARTUP_ANIMATION;
+  const effectiveAnimation = local ? (animation || config?.default_animation || startupAnimation()) : startupAnimation();
   return { configured, fault, local, brightness, animation: effectiveAnimation };
 }
 
@@ -844,6 +997,15 @@ function paintClockPreview(phase) {
   const svg = $("clockSvg");
   const ps = previewState();
   if (!svg || !ps) return;
+
+  if (!ps.animation || (ps.animation.id === "color_loop" && !validGradient(ps.animation.params?.colors))) {
+    for (const seg of svg.querySelectorAll?.("[data-digit], [data-colon]") || []) {
+      seg.setAttribute("class", "seg");
+      if (seg.style) seg.style.fill = "";
+    }
+    svg.setAttribute("aria-label", "Animation preview unavailable");
+    return;
+  }
 
   const { configured, fault, local, brightness, animation } = ps;
   const ratio = Math.max(0, Math.min(1, brightness / 100));
@@ -1082,7 +1244,7 @@ function renderStatus(status) {
       sub: status.schedule?.override ? "Override active" : status.schedule?.rule_count ? "From Schedule" : null
     });
     addMetric(out, "Brightness", brightnessValue);
-    const swatch = firstColorParam(status.animation);
+    const swatch = animationSwatch(status.animation);
     addMetric(out, "Animation", animationText(status.animation), {
       swatch,
       multi: Boolean(status.animation && !swatch)
@@ -1262,7 +1424,7 @@ function openInlineSavePreset() {
     return;
   }
   try {
-    currentLivePayload({ strict: true, syncColor: true });
+    currentLivePayload({ strict: true });
     setLiveError("");
   } catch (error) {
     setLiveError(error.message);
@@ -1286,7 +1448,7 @@ async function saveCurrentToPreset(name, trigger = null) {
     return false;
   }
   const overwrite = presetMatchesName(trimmed);
-  const ok = await sendLiveNow({ strict: true, syncColor: true });
+  const ok = await sendLiveNow({ strict: true });
   if (!ok) return false;
   const saved = await action(
     () => api("/api/live", "POST", { action: "save_to_preset", name: trimmed, overwrite }),
@@ -1297,7 +1459,7 @@ async function saveCurrentToPreset(name, trigger = null) {
 }
 
 function makeSwatchChip(animation) {
-  const col = firstColorParam(animation);
+  const col = animationSwatch(animation);
   const chip = makeEl("span", col ? "swatch-chip" : "swatch-chip swatch-multi");
   if (col && chip.style) chip.style.setProperty("--swatch", col);
   return chip;
@@ -1458,6 +1620,7 @@ async function ensureCatalog() {
 
 function isEditingLiveInput() {
   if ($("colorDialog")?.open) return true;
+  if ($("gradientDialog")?.open) return true;
   const el = document.activeElement;
   if (!el) return false;
   return el.id === "animationId" || Boolean(el.dataset?.liveControl || el.dataset?.paramKey);
@@ -1729,10 +1892,14 @@ if ($("savePresetCancel")) $("savePresetCancel").onclick = () => closeInlineSave
 
 for (const id of ["colorHue", "colorSaturation"]) {
   if ($(id)) $(id).oninput = () => {
-    setColorPicker(colorFromHueSaturation(Number($("colorHue").value), Number($("colorSaturation").value)), false);
+    const color = colorFromHueSaturation(Number($("colorHue").value), Number($("colorSaturation").value));
+    setColorPicker(color, false);
+    colorPickerOnChange?.(color);
   };
 }
-if ($("colorHex")) $("colorHex").onchange = readColorHex;
+if ($("colorHex")) $("colorHex").onchange = () => {
+  if (readColorHex()) colorPickerOnChange?.($("colorHex").value);
+};
 if ($("colorCancel")) $("colorCancel").onclick = () => $("colorDialog").close();
 if ($("colorForm")) $("colorForm").onsubmit = e => {
   e.preventDefault();
@@ -1742,7 +1909,59 @@ if ($("colorForm")) $("colorForm").onsubmit = e => {
   colorTarget.dot.style.setProperty("--swatch", hex);
   colorTarget.value.textContent = hex;
   $("colorDialog").close();
-  return sendLiveNow({ strict: true, syncColor: true });
+  return sendLiveNow({ strict: true });
+};
+
+if ($("gradientPosition")) $("gradientPosition").onchange = () => {
+  const input = $("gradientPosition");
+  const position = Number(input.value);
+  if (!input.value || !Number.isInteger(position) || position < 0 || position > 100 || !moveGradientStop(gradientDraft.selected, position)) {
+    input.setCustomValidity("Choose an unused position from 0 to 100; 0 and 100 are the same point.");
+    input.reportValidity();
+    input.setCustomValidity("");
+    input.value = gradientDraft.selected.position;
+  }
+};
+if ($("gradientRedistribute")) $("gradientRedistribute").onclick = () => {
+  const stops = [...gradientDraft.stops].sort((a, b) => (a.position % 100) - (b.position % 100));
+  stops.forEach((stop, i) => { stop.position = Math.round(i * 100 / stops.length); });
+  paintGradientEditor();
+};
+if ($("gradientAdd")) $("gradientAdd").onclick = () => {
+  const ordered = [...gradientDraft.stops].sort((a, b) => (a.position % 100) - (b.position % 100));
+  let start = 0, gap = 0;
+  ordered.forEach((stop, i) => {
+    const next = ordered[(i + 1) % ordered.length].position % 100 + (i === ordered.length - 1 ? 100 : 0);
+    const position = stop.position % 100;
+    if (next - position > gap) { start = position; gap = next - position; }
+  });
+  const position = (start + Math.floor(gap / 2)) % 100;
+  const stops = [...gradientDraft.stops].sort((a, b) => a.position - b.position);
+  const color = normalizeHexColor(rgbToHex(...gradientRgb({ stops }, Math.floor(position * 1536 / 100))));
+  const stop = { position, color };
+  gradientDraft.stops.push(stop);
+  drawGradientStops();
+  selectGradientStop(stop);
+  $("gradientTrack").lastElementChild.focus();
+};
+if ($("gradientRemove")) $("gradientRemove").onclick = () => {
+  const stops = gradientDraft.stops;
+  const index = stops.indexOf(gradientDraft.selected);
+  stops.splice(index, 1);
+  const selected = stops[index % stops.length];
+  drawGradientStops();
+  selectGradientStop(selected);
+  [...$("gradientTrack").children].find(button => button.gradientStop === selected)?.focus();
+};
+if ($("gradientCancel")) $("gradientCancel").onclick = () => $("gradientDialog").close();
+if ($("gradientApply")) $("gradientApply").onclick = () => {
+  if (!readColorHex()) return;
+  gradientDraft.selected.color = $("colorHex").value;
+  const control = gradientDraft.control;
+  control.stops = gradientDraft.stops.map(stop => ({ ...stop })).sort((a, b) => a.position - b.position);
+  paintGradientSummary(control);
+  $("gradientDialog").close();
+  return sendLiveNow({ strict: true });
 };
 
 if ($("resume")) {
@@ -1773,7 +1992,7 @@ if ($("animationId")) {
     const defaults = defaultAnimationConfig(def);
     speedControl?.setValue(defaults.speed);
     renderParamFields(def, defaults.params);
-    return sendLiveNow({ strict: true, syncColor: true });
+    return sendLiveNow({ strict: true });
   };
 }
 

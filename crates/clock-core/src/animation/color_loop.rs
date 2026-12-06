@@ -1,6 +1,5 @@
 use crate::animation::{
-    hue_to_rgb, Animation, FrameContext, ParamDef, ParamType, ParamValue, ResolvedParams,
-    DIRECTIONS,
+    Animation, FrameContext, ParamDef, ParamType, ParamValue, ResolvedParams, DIRECTIONS, RAINBOW,
 };
 use crate::config::Color;
 
@@ -16,8 +15,16 @@ const PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "direction",
         label: "Direction",
-        kind: ParamType::Enum { options: DIRECTIONS },
+        kind: ParamType::Enum {
+            options: DIRECTIONS,
+        },
         default: ParamValue::Integer(0),
+    },
+    ParamDef {
+        key: "colors",
+        label: "Colors",
+        kind: ParamType::Gradient,
+        default: ParamValue::Gradient(RAINBOW),
     },
 ];
 
@@ -39,6 +46,7 @@ impl Animation for ColorLoop {
         let base_hue = (ctx.phase / 250) % 1536;
         let spread = params.integer(0) as u64;
         let direction = params.integer(1);
+        let gradient = params.gradient(2);
         for (i, (pixel, &lit)) in out.iter_mut().zip(ctx.mask).enumerate() {
             if !lit {
                 continue;
@@ -54,7 +62,7 @@ impl Animation for ColorLoop {
             // Subtracting spatial_offset moves a given hue forward along `axis` as `base_hue` increases.
             let spatial_offset = ((axis * spread * 1536) / (65535 * 100)) % 1536;
             let hue = ((base_hue + 1536 - spatial_offset) % 1536) as u16;
-            *pixel = hue_to_rgb(hue);
+            *pixel = gradient.color_at(hue);
         }
     }
 }
