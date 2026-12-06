@@ -19,7 +19,8 @@ built-in `wipe` Animation with fixed startup parameters (`speed: 50`,
 `spread: 100`) and `startup_brightness`. The output colors are RGB; the driver
 applies the configured strip color order.
 
-Wipe accepts a `colors` gradient Parameter with 2–7 ordered stops:
+Wipe and Color Loop accept a `colors` gradient Parameter with 2–7 ordered stops.
+Color Loop changes all illuminated Pixels together, like Wipe with zero spread:
 `{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}`.
 Positions are unique integers from 0–100 around a loop; 0 and 100 are the
 same point and cannot both contain stops. The last stop blends

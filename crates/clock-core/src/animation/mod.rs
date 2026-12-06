@@ -1,3 +1,4 @@
+mod color_loop;
 mod digit_chase;
 mod solid;
 mod wipe;
@@ -255,6 +256,7 @@ pub trait Animation: Sync {
 pub static ANIMATIONS: &[&dyn Animation] = &[
     &solid::Solid,
     &wipe::Wipe,
+    &color_loop::ColorLoop,
     &digit_chase::DigitChase,
 ];
 

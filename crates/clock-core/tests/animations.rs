@@ -95,6 +95,11 @@ fn registry_invariants_and_catalog_metadata() {
             ])
         );
     }
+    let color_loop = arr.iter().find(|a| a["id"] == "color_loop").unwrap();
+    assert_eq!(color_loop["name"], "Color Loop");
+    assert_eq!(color_loop["params"].as_array().unwrap().len(), 1);
+    assert_eq!(color_loop["params"][0]["key"], "colors");
+    assert_eq!(color_loop["params"][0]["type"], "gradient");
 }
 
 #[test]
@@ -456,6 +461,51 @@ fn every_registered_animation_obeys_safety_mask_fault_and_nonblack_invariants() 
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn color_loop_matches_zero_spread_wipe_and_cycles_together() {
+    let cfg = calibrated(profiles::bedroom());
+    let mut color_loop = AnimationConfig::default_for(find("color_loop").unwrap());
+    let gradient: ParamValue = serde_json::from_str(
+        r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}"##,
+    )
+    .unwrap();
+    color_loop.params.insert("colors".into(), gradient);
+    let wipe = anim(
+        "wipe",
+        50,
+        &[
+            ("spread", ParamValue::Integer(0)),
+            ("direction", ParamValue::Integer(0)),
+            ("colors", gradient),
+        ],
+    );
+    let mask = render::display_mask(&cfg, Some((10, 58)), false).unwrap();
+    let mut previous = None;
+    for phase in [0, 384 * 250, 768 * 250, 1536 * 250] {
+        let frame = render::render(&cfg, Some((10, 58)), 100, &color_loop, phase, false);
+        assert_eq!(
+            frame,
+            render::render(&cfg, Some((10, 58)), 100, &wipe, phase, false)
+        );
+        let colors: HashSet<_> = frame
+            .iter()
+            .zip(&mask)
+            .filter_map(|(c, lit)| lit.then_some((c.r, c.g, c.b)))
+            .collect();
+        assert_eq!(colors.len(), 1);
+        let color = *colors.iter().next().unwrap();
+        if phase == 768 * 250 {
+            assert_ne!(Some(color), previous);
+        }
+        if phase == 0 {
+            previous = Some(color);
+        }
+        if phase == 1536 * 250 {
+            assert_eq!(Some(color), previous);
         }
     }
 }

@@ -428,6 +428,11 @@ const PREVIEW_RENDERERS = {
       return rgbToHex(r, g, b);
     };
   },
+  color_loop(animation, phase) {
+    const [r, g, b] = gradientRgb(animation.params?.colors, Math.floor(phase / 250) % 1536);
+    const color = rgbToHex(r, g, b);
+    return () => color;
+  },
   digit_chase(animation, phase, glyphs, colonOn, colonSteps) {
     const base = hexToRgb(animation.params?.base_color || "#0044FF");
     const chase = hexToRgb(animation.params?.chase_color || "#FF0000");
@@ -980,7 +985,7 @@ function paintClockPreview(phase) {
   const ps = previewState();
   if (!svg || !ps) return;
 
-  if (!ps.animation || (ps.animation.id === "wipe" && !validGradient(ps.animation.params?.colors))) {
+  if (!ps.animation || (["wipe", "color_loop"].includes(ps.animation.id) && !validGradient(ps.animation.params?.colors))) {
     for (const seg of svg.querySelectorAll?.("[data-digit], [data-colon]") || []) {
       seg.setAttribute("class", "seg");
       if (seg.style) seg.style.fill = "";

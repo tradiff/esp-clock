@@ -79,6 +79,9 @@ test("gradient dialog edits a draft, cancels, applies, and redistributes", () =>
   assert.equal(vm.runInContext(`PREVIEW_RENDERERS.wipe(
     {params:{spread:0,direction:0,colors:animationCatalog[0].params[0].default}},
     384 * 250)({x:0,y:0})`, context), "#ff0000");
+  assert.equal(vm.runInContext(`PREVIEW_RENDERERS.color_loop(
+    {params:{colors:animationCatalog[0].params[0].default}},
+    384 * 250)({x:65535,y:65535})`, context), "#ff0000");
   assert.equal(vm.runInContext(`rgbToHex(...gradientRgb({stops:[
     {position:0,color:"#FF0000"},{position:17,color:"#FFFF00"},
     {position:33,color:"#00FF00"},{position:50,color:"#00FFFF"},
