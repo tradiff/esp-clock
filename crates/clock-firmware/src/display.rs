@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 struct Driver {
     handle: sys::led_strip_handle_t,
     strip: Strip,
+    last_frame: Vec<Color>,
 }
 
 impl Driver {
@@ -64,6 +65,7 @@ impl Driver {
         let mut driver = Self {
             handle,
             strip: strip.clone(),
+            last_frame: Vec::new(),
         };
         let result = unsafe { sys::led_strip_clear(driver.handle) };
         if result != sys::ESP_OK {
@@ -74,6 +76,9 @@ impl Driver {
     }
 
     fn write_frame(&mut self, frame: &[Color]) -> Result<(), i32> {
+        if frame == self.last_frame {
+            return Ok(());
+        }
         for (index, color) in frame.iter().enumerate() {
             let result = unsafe {
                 sys::led_strip_set_pixel(
@@ -89,11 +94,12 @@ impl Driver {
             }
         }
         let result = unsafe { sys::led_strip_refresh(self.handle) };
-        if result == sys::ESP_OK {
-            Ok(())
-        } else {
-            Err(result)
+        if result != sys::ESP_OK {
+            return Err(result);
         }
+        self.last_frame.clear();
+        self.last_frame.extend_from_slice(frame);
+        Ok(())
     }
 
     fn shutdown(&mut self) -> Result<(), i32> {
@@ -124,6 +130,7 @@ struct DesiredDisplay {
     local: Option<(u8, u8)>,
     selection: Option<Selection>,
     fault: bool,
+    test_frame: Option<Arc<Vec<Color>>>,
 }
 
 struct Snapshot {
@@ -147,7 +154,16 @@ fn take_snapshot(
         *retained_at = Instant::now();
     }
     let due = app.due_live_state();
-    let desired = if app.state.config_error().is_none() {
+    let now = app.boot.elapsed();
+    let desired = if let Some((config, frame)) = app.mapping_test.frame(now) {
+        Some(DesiredDisplay {
+            config,
+            local: None,
+            selection: None,
+            fault: false,
+            test_frame: Some(frame),
+        })
+    } else if app.state.config_error().is_none() {
         app.validated_config().cloned().and_then(|config| {
             if *timezone != config.timezone {
                 match time_sync::set_timezone(&config.timezone) {
@@ -169,6 +185,7 @@ fn take_snapshot(
                 local,
                 selection,
                 fault: faults.has_active_fault(),
+                test_frame: None,
             })
         })
     } else {
@@ -193,7 +210,8 @@ fn flush_due_live_state(
     let Ok(app) = shared.lock() else {
         return;
     };
-    if app.state.config_epoch() != write_epoch || !app.writes_allowed() {
+    if app.state.config_epoch() != write_epoch || !app.writes_allowed() || app.mapping_test.paused()
+    {
         return;
     }
     let Ok(mut guard) = storage.lock() else {
@@ -240,21 +258,27 @@ fn refresh_driver(
         }
     }
     if let Some(active) = driver.as_mut() {
-        if let Some(frame) = renderer.next_frame(
-            &desired.config,
-            epoch,
-            desired.local,
-            desired.selection.as_ref(),
-            dt_ms,
-            desired.fault,
-        ) {
+        let frame = if let Some(frame) = &desired.test_frame {
+            renderer.reset();
+            Some(frame.as_slice())
+        } else {
+            renderer.next_frame(
+                &desired.config,
+                epoch,
+                desired.local,
+                desired.selection.as_ref(),
+                dt_ms,
+                desired.fault,
+            )
+        };
+        if let Some(frame) = frame {
             if let Err(code) = active.write_frame(frame) {
                 renderer.reset();
                 if let Some(mut failed) = driver.take() {
                     let _ = failed.shutdown();
                 }
                 error = Some(format!("pixel refresh failed: {code}"));
-            } else {
+            } else if desired.test_frame.is_none() {
                 renderer.commit();
             }
         }

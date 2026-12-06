@@ -20,6 +20,7 @@
   <nav class="tabs" role="tablist" aria-label="Administration sections">
     <button type="button" class="tab" role="tab" id="tabControl" aria-selected="true" aria-controls="panelControl" data-tab="control">Control</button>
     <button type="button" class="tab" role="tab" id="tabSchedule" aria-selected="false" aria-controls="panelSchedule" data-tab="schedule">Schedule <span id="tabScheduleCount" class="tab-count">0</span></button>
+    <button type="button" class="tab" role="tab" id="tabMapping" aria-selected="false" aria-controls="panelMapping" data-tab="mapping">Mapping</button>
     <button type="button" class="tab" role="tab" id="tabSystem" aria-selected="false" aria-controls="panelSystem" data-tab="system">System</button>
   </nav>
 
@@ -113,6 +114,62 @@
       </div>
     </section>
 
+    <section id="panelMapping" class="tab-panel" role="tabpanel" aria-labelledby="tabMapping" hidden>
+      <div class="mapping-mode-bar">
+        <div>
+          <div class="mapping-mode-title">
+            <h2>Pixel mapping</h2>
+            <span id="mappingModeState" class="pill pill-neutral">Clock running</span>
+          </div>
+          <p id="mappingModeHelp" class="sr-only">Draft only · Device unchanged</p>
+        </div>
+        <button type="button" id="mappingModeToggle" class="btn-primary" aria-pressed="false" aria-describedby="mappingModeHelp">Enter mapping mode</button>
+      </div>
+      <p id="mappingUnavailable" class="prose" hidden>Import a valid, calibrated configuration in System before editing or testing its mapping.</p>
+      <fieldset id="mappingEditor" class="mapping-editor" disabled>
+        <legend class="sr-only">Edit Pixel ranges</legend>
+        <div class="mapping-stage">
+          <div class="mapping-stage-meta">
+            <span id="mappingSelection"></span>
+            <select id="mappingScope" aria-label="Test scope"><option value="range">Selected range · moving dot</option><option value="solid">Selected range · all Pixels</option><option value="group">Whole segment</option></select>
+          </div>
+          <svg id="mappingSvg" viewBox="0 0 264 80" role="group" aria-label="Select a digit segment or colon"></svg>
+          <div class="mapping-stage-meta"><span id="mappingTestStatus" role="status" aria-live="polite">Moving dot · preview only</span></div>
+        </div>
+        <div class="surface">
+          <div class="section-head">
+            <h2 id="mappingTitle" class="sr-only">Segment ranges</h2>
+            <div class="mapping-selectors">
+              <select id="mappingDigit" aria-label="Digit or colon">
+                <option value="0">Digit 1 · leftmost</option><option value="1">Digit 2</option>
+                <option value="2">Digit 3</option><option value="3">Digit 4 · rightmost</option>
+                <option value="4">Colon</option>
+              </select>
+              <select id="mappingSegment" aria-label="Segment"></select>
+            </div>
+          </div>
+          <div class="mapping-range-head" aria-hidden="true"><span></span><span>First Pixel</span><span>Last Pixel</span><span></span></div>
+          <div id="mappingRanges"></div>
+          <div class="mapping-add-row">
+            <button type="button" id="mappingAdd" class="btn-ghost">Add range</button>
+            <span id="mappingCount" class="mono-meta"></span>
+          </div>
+          <div id="mappingError" class="inline-error" role="alert" hidden>
+            <span id="mappingErrorText"></span>
+            <button type="button" id="mappingErrorGo" class="btn-ghost btn-sm">Show range</button>
+          </div>
+        </div>
+        <div class="mapping-footer">
+          <span id="mappingDraftStatus" class="mono-meta">No changes</span>
+          <div class="toolbar">
+            <button type="button" id="mappingDiscard" class="btn-ghost" disabled>Discard edits</button>
+            <button type="button" id="mappingSave" class="btn-primary" disabled>Save mapping</button>
+          </div>
+        </div>
+      </fieldset>
+      <div class="mapping-stage-meta"><span id="mappingHardware"></span><span id="mappingBounds"></span></div>
+    </section>
+
     <section id="panelSystem" class="tab-panel" role="tabpanel" aria-labelledby="tabSystem" hidden>
       <div class="surface">
         <div class="section-head">
@@ -204,6 +261,8 @@
   </form>
 </dialog>
 
+<script src="/pixels.js"></script>
 <script src="/app.js"></script>
+<script src="/mapping.js"></script>
 </body>
 </html>

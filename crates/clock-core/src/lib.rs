@@ -5,6 +5,7 @@ pub mod fault;
 pub mod geometry;
 pub mod health;
 pub mod live_journal;
+pub mod mapping;
 pub mod ota;
 pub mod profiles;
 pub mod provisioning;

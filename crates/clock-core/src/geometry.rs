@@ -120,11 +120,11 @@ fn populate_range_on_segment(
     segment: Segment,
     range: PixelRange,
 ) {
-    let count = usize::from(range.end - range.start) + 1;
+    let count = range.pixel_count();
     let ((x0, y0), (x1, y1)) = segment_endpoints(segment);
     let dx = DIGIT_XS[usize::from(digit_index)];
-    for (step, pixel) in (range.start..=range.end).enumerate() {
-        let t = lane_fraction(step, count, range.reversed);
+    for (step, pixel) in range.bounds().enumerate() {
+        let t = lane_fraction(step, count, range.start > range.end);
         let x = dx + x0 + (x1 - x0) * t;
         let y = y0 + (y1 - y0) * t;
         let segment_pos = (t * 65535.0).round().clamp(0.0, 65535.0) as u16;
@@ -161,26 +161,23 @@ impl DisplayGeometry {
             }
         }
 
-        let colon_len = strip.colon.len();
-        for (group_idx, &range) in strip.colon.iter().enumerate() {
-            let dot = if colon_len == 2 {
-                group_idx as u8
-            } else if colon_len <= 1 {
-                0
-            } else {
-                u8::from(group_idx >= colon_len / 2)
-            };
-            let cy = COLON_YS[usize::from(dot)];
-            let len = usize::from(range.end - range.start) + 1;
-            for (step, pixel) in (range.start..=range.end).enumerate() {
-                let t = lane_fraction(step, len, range.reversed);
-                let dot_pos = (t * 65535.0).round().clamp(0.0, 65535.0) as u16;
-                pixels[usize::from(pixel)] = PixelInfo {
-                    index: pixel,
-                    location: PixelLocation::Colon { dot, dot_pos },
-                    x: norm_u16(COLON_X, DISPLAY_WIDTH),
-                    y: norm_u16(cy, DISPLAY_HEIGHT),
-                };
+        for (dot, ranges) in strip.colon.iter().enumerate() {
+            for &range in ranges {
+                let cy = COLON_YS[dot];
+                let len = range.pixel_count();
+                for (step, pixel) in range.bounds().enumerate() {
+                    let t = lane_fraction(step, len, range.start > range.end);
+                    let dot_pos = (t * 65535.0).round().clamp(0.0, 65535.0) as u16;
+                    pixels[usize::from(pixel)] = PixelInfo {
+                        index: pixel,
+                        location: PixelLocation::Colon {
+                            dot: dot as u8,
+                            dot_pos,
+                        },
+                        x: norm_u16(COLON_X, DISPLAY_WIDTH),
+                        y: norm_u16(cy, DISPLAY_HEIGHT),
+                    };
+                }
             }
         }
 

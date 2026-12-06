@@ -5,47 +5,20 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 // Seven-segment bitmasks matching crates/clock-core/src/render.rs (a..g = bits 0..6)
 const DIGIT_MASKS = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
-const SEG_RECTS = [
-  [5, 2, 26, 5],   // a
-  [31, 7, 5, 26],  // b
-  [31, 39, 5, 26], // c
-  [5, 65, 26, 5],  // d
-  [0, 39, 5, 26],  // e
-  [0, 7, 5, 26],   // f
-  [5, 33, 26, 5]   // g
-];
-const DIGIT_XS = [16, 66, 152, 202];
-
-// Canonical segment midpoint (x, y) within 36x66 digit box matching crates/clock-core/src/geometry.rs
-const DISPLAY_W = 222;
-const DISPLAY_H = 66;
-const GEOM_DIGIT_XS = [0, 50, 136, 186];
-const GEOM_SEG_MID = [
-  [18, 2],    // A
-  [33.5, 18], // B
-  [33.5, 48], // C
-  [18, 64],   // D
-  [2.5, 48],  // E
-  [2.5, 18],  // F
-  [18, 33]    // G
-];
-const GEOM_COLON_X = 111;
-const GEOM_COLON_YS = [21, 45];
-
 // Per-numeral chase segment order matching crates/clock-core/src/animation/digit_chase.rs
 // Segments: 0=A, 1=B, 2=C, 3=D, 4=E, 5=F, 6=G
 const CHASE_PATHS = {
-  0: [0, 1, 2, 3, 4, 5],
-  1: [1, 2],
-  2: [0, 1, 6, 4, 3],
-  3: [0, 1, 6, 2, 3],
-  4: [5, 6, 1, 2],
-  5: [0, 5, 6, 2, 3],
-  6: [0, 5, 4, 3, 2, 6],
-  7: [0, 1, 2],
-  8: [0, 1, 6, 4, 3, 2, 6, 5],
-  9: [3, 2, 1, 0, 5, 6],
-  hyphen: [6]
+  0: [[0, false], [1, false], [2, false], [3, true], [4, true], [5, true]],
+  1: [[1, false], [2, false]],
+  2: [[0, false], [1, false], [6, true], [4, false], [3, false]],
+  3: [[0, false], [1, false], [6, true], [2, false], [3, true]],
+  4: [[5, false], [6, false], [1, false], [2, false]],
+  5: [[0, true], [5, false], [6, false], [2, false], [3, true]],
+  6: [[0, true], [5, false], [4, false], [3, false], [2, true], [6, true]],
+  7: [[0, false], [1, false], [2, false]],
+  8: [[0, false], [1, false], [6, true], [4, false], [3, false], [2, true], [6, true], [5, true]],
+  9: [[3, false], [2, true], [1, true], [0, true], [5, false], [6, false]],
+  hyphen: [[6, false]]
 };
 
 const STARTUP_ANIMATION = { id: "color_loop", speed: 50, params: { spread: 100, direction: 0 } };
@@ -73,6 +46,8 @@ let previewRaf = null;
 let previewLastTs = null;
 let previewPhase = 0;
 let previewAnimId = null;
+let previewStripKey;
+let previewColonSteps = 0;
 
 function brightnessText(level) {
   return Number.isInteger(level) && level >= 1 && level <= 100 ? String(level) : "—";
@@ -296,7 +271,7 @@ const PREVIEW_RENDERERS = {
       return rgbToHex(r, g, bl);
     };
   },
-  digit_chase(animation, phase, glyphs, colonOn) {
+  digit_chase(animation, phase, glyphs, colonOn, colonSteps) {
     const base = hexToRgb(animation.params?.base_color || "#0044FF");
     const chase = hexToRgb(animation.params?.chase_color || "#FF0000");
     const baseHex = rgbToHex(base[0], base[1], base[2]);
@@ -306,7 +281,7 @@ const PREVIEW_RENDERERS = {
     for (let d = 0; d < 4; d++) {
       if (d === 2) {
         colonOffset = totalSteps;
-        if (colonOn) totalSteps += 2;
+        if (colonOn) totalSteps += colonSteps;
       }
       offsets[d] = totalSteps;
       const p = CHASE_PATHS[glyphs[d]];
@@ -336,8 +311,10 @@ const PREVIEW_RENDERERS = {
       if (!path) return baseHex;
       let strength = 0;
       for (let step = 0; step < path.length; step++) {
-        if (path[step] !== item.seg) continue;
-        const pos = (offsets[item.digit] + step + 0.5) * segUnits;
+        const [segment, reversed] = path[step];
+        if (segment !== item.seg) continue;
+        const local = reversed ? 65535 - item.position : item.position;
+        const pos = (offsets[item.digit] + step) * segUnits + local;
         strength = Math.max(strength, intensity(pos));
       }
       const [r, g, bl] = blendNormalizedRgb(base, chase, strength);
@@ -780,7 +757,7 @@ function anyFault(status) {
 
 function writesLocked(status) {
   const fw = status?.firmware || {};
-  return Boolean(fw.pending_verify || fw.ota_state_known === false);
+  return Boolean(fw.pending_verify || fw.ota_state_known === false || status?.mapping_test?.paused);
 }
 
 function replaceOptions(select, options, initial) {
@@ -794,56 +771,30 @@ function replaceOptions(select, options, initial) {
 
 function setActiveTab(name) {
   activeTab = name;
+  setHidden(document.querySelector?.(".console-hero"), name === "mapping" || Boolean(lastStatus?.mapping_test?.paused));
   for (const tab of document.querySelectorAll?.(".tab") || []) {
     const selected = tab.dataset?.tab === name;
     setAttr(tab, "aria-selected", selected ? "true" : "false");
   }
-  const panels = { control: "panelControl", schedule: "panelSchedule", system: "panelSystem" };
+  const panels = { control: "panelControl", schedule: "panelSchedule", mapping: "panelMapping", system: "panelSystem" };
   for (const [key, id] of Object.entries(panels)) {
     setHidden($(id), key !== name);
   }
+  renderBanners(lastStatus);
+  if (typeof updateMappingTest === "function") updateMappingTest();
+  if (name === "mapping" && typeof animateMappingDot === "function" && mappingPreviewRaf === null) animateMappingDot();
 }
 
 function buildClockSvg() {
   const svg = $("clockSvg");
   if (!svg || typeof document.createElementNS !== "function") return;
+  const key = JSON.stringify(config?.strip ?? null);
+  if (key === previewStripKey) return;
+  previewStripKey = key;
   svg.replaceChildren();
-  DIGIT_XS.forEach((dx, digitIdx) => {
-    const g = document.createElementNS(SVG_NS, "g");
-    g.setAttribute("transform", `translate(${dx}, 2)`);
-    SEG_RECTS.forEach(([x, y, w, h], segIdx) => {
-      const rect = document.createElementNS(SVG_NS, "rect");
-      rect.setAttribute("x", String(x));
-      rect.setAttribute("y", String(y));
-      rect.setAttribute("width", String(w));
-      rect.setAttribute("height", String(h));
-      rect.setAttribute("rx", "2.5");
-      rect.setAttribute("class", "seg");
-      rect.setAttribute("data-digit", String(digitIdx));
-      rect.setAttribute("data-seg", String(segIdx));
-      const gx = Math.round(((GEOM_DIGIT_XS[digitIdx] + GEOM_SEG_MID[segIdx][0]) / DISPLAY_W) * 65535);
-      const gy = Math.round((GEOM_SEG_MID[segIdx][1] / DISPLAY_H) * 65535);
-      rect.setAttribute("data-gx", String(gx));
-      rect.setAttribute("data-gy", String(gy));
-      g.appendChild(rect);
-    });
-    svg.appendChild(g);
-  });
-  [24, 50].forEach((cy, dotIdx) => {
-    const dot = document.createElementNS(SVG_NS, "rect");
-    dot.setAttribute("x", "126");
-    dot.setAttribute("y", String(cy));
-    dot.setAttribute("width", "7");
-    dot.setAttribute("height", "7");
-    dot.setAttribute("rx", "2");
-    dot.setAttribute("class", "seg");
-    dot.setAttribute("data-colon", String(dotIdx));
-    const gx = Math.round((GEOM_COLON_X / DISPLAY_W) * 65535);
-    const gy = Math.round((GEOM_COLON_YS[dotIdx] / DISPLAY_H) * 65535);
-    dot.setAttribute("data-gx", String(gx));
-    dot.setAttribute("data-gy", String(gy));
-    svg.appendChild(dot);
-  });
+  const pixels = displayPixels(config?.strip).filter(p => p.index !== null);
+  previewColonSteps = Math.max(0, ...pixels.filter(p => p.group >= 28).map(p => p.dot + 1));
+  for (const pixel of pixels) svg.appendChild(createDisplayPixel(pixel, "seg"));
 }
 
 function previewState() {
@@ -911,7 +862,7 @@ function paintClockPreview(phase) {
   }
 
   const factory = PREVIEW_RENDERERS[animation.id];
-  const rawColorFor = factory ? factory(animation, phase, glyphs, colonOn) : () => fallbackColor;
+  const rawColorFor = factory ? factory(animation, phase, glyphs, colonOn, previewColonSteps) : () => fallbackColor;
   const colorFor = item => gammaCorrectColor(rawColorFor(item), gamma);
 
   if (typeof svg.querySelectorAll === "function") {
@@ -925,6 +876,7 @@ function paintClockPreview(phase) {
           seg.style.fill = colorFor({
             digit: d,
             seg: s,
+            position: Number(seg.getAttribute("data-position")),
             x: Number(seg.getAttribute("data-gx") || 0),
             y: Number(seg.getAttribute("data-gy") || 0)
           });
@@ -985,6 +937,7 @@ function stepPreview(ts) {
 }
 
 function renderClockPreview() {
+  buildClockSvg();
   const ps = previewState();
   if (!ps) return;
   if (previewAnimId !== ps.animation.id) {
@@ -1038,6 +991,7 @@ function renderBanners(status) {
     setAttr(el, "role", danger ? "alert" : "status");
     appendTo(el, makeEl("span", "banner-tag", tag), makeEl("span", "", text));
     appendTo(box, el);
+    return el;
   };
 
   if (offlineError) {
@@ -1052,6 +1006,15 @@ function renderBanners(status) {
 
   if (!status) return;
 
+  if (status.mapping_test?.paused && activeTab !== "mapping") {
+    const banner = addBanner("Mapping mode", "Clock paused.");
+    banner.classList.add("mapping-mode-banner");
+    const exit = makeEl("button", "btn-secondary btn-sm mapping-banner-exit", "Exit mapping mode");
+    exit.type = "button";
+    exit.disabled = typeof exitMappingMode !== "function" || mappingBusy || Boolean(offlineError);
+    exit.onclick = () => mappingAction(exitMappingMode);
+    appendTo(banner, exit);
+  }
   if (status.display?.configured === false) {
     addBanner(
       "Output off",
@@ -1087,6 +1050,7 @@ function renderBanners(status) {
 }
 
 function renderStatus(status) {
+  setHidden(document.querySelector?.(".console-hero"), activeTab === "mapping" || Boolean(status.mapping_test?.paused));
   const out = $("status");
   if (out) {
     out.replaceChildren();
@@ -1519,6 +1483,7 @@ async function refresh(forceConfig = false) {
     }
 
     renderStatus(status);
+    if (typeof syncMapping === "function") syncMapping();
     if (wasRebooting) notice("Device is back online", "ok");
   })();
   refreshing = run;
@@ -1653,6 +1618,7 @@ function checkFirmwareFile() {
 }
 
 function startFirmwareUpload(file) {
+  if (typeof prepareMappingOta === "function") prepareMappingOta();
   $("upload").disabled = true;
   $("progress").value = 0;
   $("uploadStatus").textContent = "Uploading firmware…";
@@ -1702,7 +1668,7 @@ function uploadFirmware() {
   const sizeKb = file.size ? `${Math.round(file.size / 1024)} KiB` : "unknown size";
   return confirmModal({
     title: "Upload firmware image?",
-    message: "The Device will verify the image, flash the inactive partition, and reboot automatically if accepted.",
+    message: "The Device will verify the image, flash the inactive partition, and reboot automatically if accepted. The reboot exits mapping mode.",
     extra: `File: ${file.name || "app.bin"}\nSize: ${sizeKb}`,
     okLabel: "Upload & reboot",
     danger: true

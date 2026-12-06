@@ -5,6 +5,7 @@ use clock_core::config::{Config, LastLiveState, ValidatedConfig, DEFAULT_TIMEZON
 use clock_core::device_state::{BlobStore, DeviceState, LiveCommand, PresetCommand};
 use clock_core::fault::{FaultStatus, FaultTracker, TimeSource};
 use clock_core::health::BootHealthState;
+use clock_core::mapping::{MappingTest, MappingUpdate, TestCommand};
 use clock_core::schedule::Selection;
 use clock_core::time::{mountain_from_utc, next_mountain_boundary};
 use serde_json::{json, Value};
@@ -37,6 +38,7 @@ pub struct Runtime {
     pub heartbeat: Arc<AtomicU32>,
     pub boot: Instant,
     pub faults: FaultTracker,
+    pub mapping_test: MappingTest,
     seen_ntp: u32,
 }
 
@@ -68,6 +70,7 @@ impl Runtime {
             heartbeat: Arc::new(AtomicU32::new(0)),
             boot: Instant::now(),
             faults: FaultTracker::new(Duration::ZERO, false, retained.source, retained.ntp_age),
+            mapping_test: MappingTest::default(),
             seen_ntp: 0,
         }
     }
@@ -92,8 +95,10 @@ impl Runtime {
     }
 
     pub fn due_live_state(&self) -> Option<(Arc<ValidatedConfig>, LastLiveState, u64)> {
-        self.state
-            .due_live_state(self.boot.elapsed(), self.writes_allowed())
+        self.state.due_live_state(
+            self.boot.elapsed(),
+            self.writes_allowed() && !self.mapping_test.paused(),
+        )
     }
 
     pub fn finish_live_write(&mut self, state: &LastLiveState, epoch: u64, success: bool) {
@@ -134,6 +139,7 @@ impl Runtime {
     }
 
     pub fn replace_config(&mut self, config: Config) -> Result<(), String> {
+        self.require_clock_mode()?;
         let utc = self.source.trustworthy().then(time_sync::utc);
         let allowed = self.writes_allowed();
         let mut guard = self.storage.lock().map_err(|_| "NVS unavailable")?;
@@ -144,6 +150,7 @@ impl Runtime {
     }
 
     pub fn live(&mut self, command: LiveCommand) -> Result<(), String> {
+        self.require_clock_mode()?;
         let now = self.boot.elapsed();
         let allowed = self.writes_allowed();
         if matches!(command, LiveCommand::SaveToPreset { .. }) {
@@ -156,11 +163,50 @@ impl Runtime {
     }
 
     pub fn preset(&mut self, command: PresetCommand) -> Result<(), String> {
+        self.require_clock_mode()?;
         let now = self.boot.elapsed();
         let allowed = self.writes_allowed();
         let mut guard = self.storage.lock().map_err(|_| "NVS unavailable")?;
         let store = guard.as_mut().ok_or("NVS unavailable")?;
         self.state.apply_preset(store, command, now, allowed)
+    }
+
+    pub fn require_clock_mode(&self) -> Result<(), String> {
+        if self.mapping_test.paused() {
+            return Err("exit mapping mode before changing settings".into());
+        }
+        Ok(())
+    }
+
+    pub fn save_mapping(&mut self, update: MappingUpdate) -> Result<(), String> {
+        let current = self.validated_config().ok_or("no valid configuration")?;
+        let candidate = update.candidate(current)?;
+        self.replace_config(candidate)
+    }
+
+    pub fn test_mapping(&mut self, command: TestCommand) -> Result<Value, String> {
+        if !self.writes_allowed() {
+            return Err("mapping tests unavailable during candidate verification".into());
+        }
+        if matches!(
+            command,
+            TestCommand::Start { .. } | TestCommand::Renew { .. }
+        ) && (self.driver_error.is_some() || self.state.config_error().is_some())
+        {
+            return Err("resolve the display error before testing the mapping".into());
+        }
+        let config = self
+            .validated_config()
+            .cloned()
+            .ok_or("no valid calibrated configuration")?;
+        self.mapping_test
+            .apply(command, &config, self.boot.elapsed())?;
+        let now = self.boot.elapsed();
+        Ok(json!({
+            "ok": true,
+            "elapsed_ms": self.mapping_test.elapsed(now).as_millis() as u64,
+            "remaining_ms": self.mapping_test.remaining(now).as_millis() as u64
+        }))
     }
 
     pub fn status(&mut self) -> Value {
@@ -177,6 +223,8 @@ impl Runtime {
         json!({
             "hostname": config.map_or("esp-clock", |c| c.hostname.as_str()),
             "config_epoch": self.state.config_epoch(),
+            "mapping_test": {"paused": self.mapping_test.paused(),
+                             "remaining_ms": self.mapping_test.remaining(self.boot.elapsed()).as_millis() as u64},
             "utc": now,
             "local_time": now.and_then(|utc| self.local_time_for(utc)).map(|(h,m)| format!("{h:02}:{m:02}")),
             "time_source": source,

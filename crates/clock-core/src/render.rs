@@ -3,8 +3,7 @@ use crate::animation::{
     STARTUP_ANIMATION_ID, STARTUP_SPEED,
 };
 use crate::config::{
-    Color, Config, PixelRange, ValidatedConfig, MAX_BRIGHTNESS, MIN_BRIGHTNESS,
-    MIN_RAW_BRIGHTNESS,
+    Color, Config, PixelRange, ValidatedConfig, MIN_BRIGHTNESS, MIN_RAW_BRIGHTNESS,
 };
 use crate::geometry::{DigitGlyph, DisplayGeometry};
 use crate::schedule::Selection;
@@ -35,7 +34,7 @@ const DIGITS: [u8; 10] = [
 
 fn include(mask: &mut [bool], ranges: &[PixelRange]) {
     for range in ranges {
-        for pixel in range.start..=range.end {
+        for pixel in range.bounds() {
             mask[usize::from(pixel)] = true;
         }
     }
@@ -77,7 +76,9 @@ fn fill_display_mask(
                     }
                 }
             }
-            include(mask, &config.strip.colon);
+            for ranges in &config.strip.colon {
+                include(mask, ranges);
+            }
         }
         Some(_) => return false,
         None => {
@@ -86,7 +87,9 @@ fn fill_display_mask(
                 include(mask, &digit.g);
             }
             if fault {
-                include(mask, &config.strip.colon);
+                for ranges in &config.strip.colon {
+                    include(mask, ranges);
+                }
             }
         }
     }
@@ -190,7 +193,6 @@ fn render_with_buffers(
     colon: &mut Vec<bool>,
     frame: &mut Vec<Color>,
 ) {
-    let config = config.config();
     frame.clear();
     frame.resize(usize::from(config.strip.pixel_count), OFF);
     let mut glyphs = [DigitGlyph::Blank; 4];
@@ -205,10 +207,7 @@ fn render_with_buffers(
     if level < MIN_BRIGHTNESS {
         return;
     }
-    let level = level.min(MAX_BRIGHTNESS);
-    let span = u16::from(config.calibrated_ceiling - config.minimum_brightness);
-    let brightness = config.minimum_brightness
-        + ((u16::from(level - MIN_BRIGHTNESS) * span + 49) / 99) as u8;
+    let brightness = config.raw_brightness(level);
     let colon_lit = time.is_some() || fault;
     let ctx = FrameContext {
         geometry,
@@ -221,7 +220,9 @@ fn render_with_buffers(
     if fault {
         colon.clear();
         colon.resize(frame.len(), false);
-        include(colon, &config.strip.colon);
+        for ranges in &config.strip.colon {
+            include(colon, ranges);
+        }
     }
     for (index, pixel) in frame.iter_mut().enumerate() {
         if mask[index] {
@@ -272,7 +273,8 @@ impl DisplayRenderer {
             let anim_cfg = selection.map_or(&config.default_animation, |s| &s.animation);
             let Ok((anim, params)) = anim_cfg.resolve() else {
                 self.current.clear();
-                self.current.resize(usize::from(config.strip.pixel_count), OFF);
+                self.current
+                    .resize(usize::from(config.strip.pixel_count), OFF);
                 return (self.last_sent.as_ref() != Some(&self.current)).then_some(&self.current);
             };
             (anim, params, anim_cfg.speed, anim_cfg.id.as_str())

@@ -2,6 +2,7 @@ use crate::ota::EspOtaTarget;
 use crate::runtime::Shared;
 use clock_core::config::{Config, MAX_JSON_BYTES};
 use clock_core::device_state::{LiveCommand, PresetCommand};
+use clock_core::mapping::{MappingUpdate, TestCommand, MAX_MAPPING_BYTES};
 use clock_core::ota::{receive_update, MAX_APP_SIZE};
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
 use esp_idf_svc::http::Method;
@@ -153,9 +154,19 @@ pub fn start(shared: Shared) -> Result<EspHttpServer<'static>, String> {
             include_str!("../assets/app.css"),
         ),
         (
+            "/pixels.js",
+            "application/javascript; charset=utf-8",
+            include_str!("../assets/pixels.js"),
+        ),
+        (
             "/app.js",
             "application/javascript; charset=utf-8",
             include_str!("../assets/app.js"),
+        ),
+        (
+            "/mapping.js",
+            "application/javascript; charset=utf-8",
+            include_str!("../assets/mapping.js"),
         ),
     ] {
         server
@@ -232,6 +243,41 @@ pub fn start(shared: Shared) -> Result<EspHttpServer<'static>, String> {
         .map_err(|e| e.to_string())?;
     let app = shared.clone();
     server
+        .fn_handler("/api/mapping", Method::Put, move |mut req| {
+            let value = body(&mut req, MAX_MAPPING_BYTES)
+                .and_then(|bytes| {
+                    serde_json::from_slice::<MappingUpdate>(&bytes)
+                        .map_err(|_| "invalid mapping update".to_string())
+                })
+                .and_then(|update| {
+                    app.lock()
+                        .map_err(|_| "runtime unavailable".to_string())?
+                        .save_mapping(update)
+                });
+            result(req, value)
+        })
+        .map_err(|e| e.to_string())?;
+    let app = shared.clone();
+    server
+        .fn_handler("/api/mapping-test", Method::Post, move |mut req| {
+            let value = body(&mut req, MAX_MAPPING_BYTES)
+                .and_then(|bytes| {
+                    serde_json::from_slice::<TestCommand>(&bytes)
+                        .map_err(|_| "invalid mapping test".to_string())
+                })
+                .and_then(|command| {
+                    app.lock()
+                        .map_err(|_| "runtime unavailable".to_string())?
+                        .test_mapping(command)
+                });
+            match value {
+                Ok(value) => respond_json(req, 200, value.to_string().as_bytes()),
+                Err(error) => result(req, Err(error)),
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let app = shared.clone();
+    server
         .fn_handler("/api/live", Method::Post, move |mut req| {
             let value = body(&mut req, 2048)
                 .and_then(|bytes| {
@@ -267,10 +313,7 @@ pub fn start(shared: Shared) -> Result<EspHttpServer<'static>, String> {
         .fn_handler("/api/ota", Method::Post, move |mut req| {
             let allowed = app.lock().is_ok_and(|state| state.writes_allowed());
             if !allowed {
-                return result(
-                    req,
-                    Err("OTA unavailable during candidate verification".into()),
-                );
+                return result(req, Err("finish candidate verification before OTA".into()));
             }
             match ota(&mut req) {
                 Ok(sender) => reboot_response(req, sender),

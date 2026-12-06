@@ -28,10 +28,10 @@ fn mapped(config: &Config) -> Vec<usize> {
         .digits
         .iter()
         .flat_map(|d| d.segments())
-        .chain([config.strip.colon.as_slice()])
+        .chain(config.strip.colon.iter().map(Vec::as_slice))
     {
         for range in group {
-            pixels.extend(usize::from(range.start)..=usize::from(range.end));
+            pixels.extend(range.bounds().map(usize::from));
         }
     }
     pixels.sort_unstable();
@@ -81,7 +81,6 @@ fn exact_segment_wiring_matches_reference_for_both_devices() {
                 &[PixelRange {
                     start: pixel,
                     end: pixel,
-                    reversed: false,
                 }]
             );
         }
@@ -126,41 +125,34 @@ fn exact_segment_wiring_matches_reference_for_both_devices() {
     ];
     for (digit, expected) in profiles::living_room().strip.digits.iter().zip(living) {
         for (segment, pairs) in digit.segments().iter().zip(expected) {
-            let expected = pairs.map(|(start, end)| PixelRange {
-                start,
-                end,
-                reversed: false,
-            });
+            let expected = pairs.map(|(start, end)| PixelRange { start, end });
             assert_eq!(*segment, expected);
         }
     }
     assert_eq!(
-        profiles::bedroom().strip.colon,
+        profiles::bedroom()
+            .strip
+            .colon
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
         vec![
-            PixelRange {
-                start: 10,
-                end: 10,
-                reversed: false,
-            },
-            PixelRange {
-                start: 27,
-                end: 27,
-                reversed: false,
-            }
+            PixelRange { start: 10, end: 10 },
+            PixelRange { start: 27, end: 27 }
         ]
     );
     assert_eq!(
-        profiles::living_room().strip.colon,
+        profiles::living_room()
+            .strip
+            .colon
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
         vec![
-            PixelRange {
-                start: 60,
-                end: 65,
-                reversed: false,
-            },
+            PixelRange { start: 60, end: 65 },
             PixelRange {
                 start: 186,
                 end: 191,
-                reversed: false,
             }
         ]
     );
@@ -195,7 +187,7 @@ fn all_digits_12_hour_conversion_and_spares() {
                     for (i, ranges) in digit.segments().iter().enumerate() {
                         let on = expected.as_bytes().contains(&(b'a' + i as u8));
                         for range in *ranges {
-                            for pixel in range.start..=range.end {
+                            for pixel in range.bounds() {
                                 assert_eq!(
                                     mask[usize::from(pixel)],
                                     on,
@@ -205,8 +197,8 @@ fn all_digits_12_hour_conversion_and_spares() {
                         }
                     }
                 }
-                for range in &config.strip.colon {
-                    for p in range.start..=range.end {
+                for range in config.strip.colon.iter().flatten() {
+                    for p in range.bounds() {
                         assert!(mask[usize::from(p)]);
                     }
                 }
@@ -242,7 +234,15 @@ fn brightness_levels_use_the_calibrated_raw_range() {
 
 #[test]
 fn every_brightness_level_stays_inside_calibrated_bounds() {
-    for (min, max) in [(2, 2), (2, 3), (2, 20), (2, 100), (2, 255), (20, 80), (250, 255)] {
+    for (min, max) in [
+        (2, 2),
+        (2, 3),
+        (2, 20),
+        (2, 100),
+        (2, 255),
+        (20, 80),
+        (250, 255),
+    ] {
         let mut config = calibrated(profiles::bedroom());
         config.minimum_brightness = min;
         config.calibrated_ceiling = max;
@@ -256,9 +256,15 @@ fn every_brightness_level_stays_inside_calibrated_bounds() {
             assert!(raw >= previous && raw >= min && raw <= max);
             assert_eq!(frame[10].r, raw);
             assert!(frame[10].g > 0);
-            assert!(frame.iter().all(|pixel| pixel.r <= max && pixel.g <= max && pixel.b <= max));
-            if level == 1 { assert_eq!(raw, min); }
-            if level == 100 { assert_eq!(raw, max); }
+            assert!(frame
+                .iter()
+                .all(|pixel| pixel.r <= max && pixel.g <= max && pixel.b <= max));
+            if level == 1 {
+                assert_eq!(raw, min);
+            }
+            if level == 100 {
+                assert_eq!(raw, max);
+            }
             previous = raw;
         }
     }
@@ -282,16 +288,16 @@ fn startup_animation_fault_and_ceiling_are_safe() {
         .all(|(p, on)| (*p != render::OFF) == *on));
     assert!(first.iter().zip(&later).any(|(a, b)| a != b));
     let fault = render::render(&config, None, 100, &red(), 0, true);
-    for range in &config.strip.colon {
-        for p in range.start..=range.end {
+    for range in config.strip.colon.iter().flatten() {
+        for p in range.bounds() {
             assert_eq!(fault[usize::from(p)], Color::new(2, 1, 0));
         }
     }
     let fault = render::render(&config, Some((12, 34)), 255, &red(), 3, true);
     let fault_later = render::render(&config, Some((12, 34)), 255, &red(), 900, true);
     assert_eq!(fault, fault_later);
-    for range in &config.strip.colon {
-        for p in range.start..=range.end {
+    for range in config.strip.colon.iter().flatten() {
+        for p in range.bounds() {
             assert_eq!(fault[usize::from(p)], Color::new(100, 50, 0));
         }
     }
@@ -329,11 +335,9 @@ fn normalized_colors_and_every_valid_brightness_stay_nonblack() {
                     .iter()
                     .zip(mask)
                     .all(|(p, on)| (*p != render::OFF) == on));
-                assert!(frame
-                    .iter()
-                    .all(|p| p.r <= config.calibrated_ceiling
-                        && p.g <= config.calibrated_ceiling
-                        && p.b <= config.calibrated_ceiling));
+                assert!(frame.iter().all(|p| p.r <= config.calibrated_ceiling
+                    && p.g <= config.calibrated_ceiling
+                    && p.b <= config.calibrated_ceiling));
             }
         }
     }
@@ -393,7 +397,8 @@ fn solid_gamma_is_uniform_across_digits_and_preserves_fault_and_spare_pixels() {
                         .strip
                         .colon
                         .iter()
-                        .any(|range| (range.start..=range.end).contains(&(index as u16)));
+                        .flatten()
+                        .any(|range| range.bounds().contains(&(index as u16)));
                     let expected = if !on {
                         render::OFF
                     } else if fault && is_colon {
@@ -421,27 +426,16 @@ fn layout_bounds_overlap_missing_and_resource_limits_rejected() {
             .iter()
             .all(|p| *p == render::OFF));
         let mut invalid = config.clone();
-        invalid.strip.digits[0].a[0] = PixelRange {
-            start: 4,
-            end: 3,
-            reversed: false,
-        };
+        invalid.strip.digits[0].a[0] = PixelRange { start: 4, end: 3 };
         assert!(invalid.validate().is_err());
         let mut invalid = config.clone();
-        invalid.strip.colon = invalid.strip.digits[0].a.clone();
+        invalid.strip.colon[0] = invalid.strip.digits[0].a.clone();
         assert!(invalid.validate().is_err());
         let mut invalid = config.clone();
         invalid.strip.digits[0].g.clear();
         assert!(invalid.validate().is_err());
         let mut invalid = config;
-        invalid.strip.colon = vec![
-            PixelRange {
-                start: 0,
-                end: 0,
-                reversed: false,
-            };
-            33
-        ];
+        invalid.strip.colon[0] = vec![PixelRange { start: 0, end: 0 }; 33];
         assert!(invalid.validate().is_err());
     }
 }
@@ -510,6 +504,95 @@ fn json_roundtrip_limits_redaction_and_invalid_fields() {
         preset: "missing".into(),
     });
     assert!(invalid.validate().is_err());
+}
+
+#[test]
+fn colon_segments_load_saved_flat_ranges_and_preserve_independent_groups() {
+    let config = calibrated(profiles::living_room());
+    let mut json = serde_json::to_value(&config).unwrap();
+    json["strip"]["colon"] =
+        serde_json::to_value(config.strip.colon.iter().flatten().collect::<Vec<_>>()).unwrap();
+    let loaded = Config::from_json(&serde_json::to_vec(&json).unwrap()).unwrap();
+    assert_eq!(loaded, config);
+
+    let mut edited = loaded;
+    let range = edited.strip.colon[0][0];
+    edited.strip.colon[0] = vec![
+        PixelRange { end: 62, ..range },
+        PixelRange { start: 63, ..range },
+    ];
+    let bytes = edited.export_json().unwrap();
+    let saved = Config::from_json(&bytes).unwrap();
+    assert_eq!(saved.strip.colon[0].len(), 2);
+    assert_eq!(saved.strip.colon[1].len(), 1);
+    assert_eq!(saved.strip.colon, edited.strip.colon);
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(value["strip"]["colon"][0].is_array());
+    assert!(value["strip"]["colon"][1].is_array());
+    let mut invalid = value;
+    invalid["strip"]["colon"] = serde_json::json!([[], [], []]);
+    assert!(Config::from_json(&serde_json::to_vec(&invalid).unwrap()).is_err());
+}
+
+#[test]
+fn range_endpoints_encode_direction_and_load_saved_direction_flags() {
+    for (json, start, end) in [
+        (r#"{"start":20,"end":25}"#, 20, 25),
+        (r#"{"start":25,"end":20}"#, 25, 20),
+        (r#"{"start":20,"end":25,"reversed":true}"#, 25, 20),
+        (r#"{"start":20,"end":25,"reversed":false}"#, 20, 25),
+        (r#"{"start":20,"end":20,"reversed":true}"#, 20, 20),
+    ] {
+        let range: PixelRange = serde_json::from_str(json).unwrap();
+        assert_eq!(range, PixelRange { start, end });
+        assert_eq!(
+            serde_json::to_value(range).unwrap(),
+            serde_json::json!({"start":start,"end":end}),
+        );
+        assert_eq!(range.pixel_count(), usize::from(start.abs_diff(end)) + 1);
+    }
+    assert!(serde_json::from_str::<PixelRange>(r#"{"start":20,"end":25,"extra":true}"#).is_err());
+    assert!(serde_json::from_str::<PixelRange>(r#"{"start":65536,"end":0}"#).is_err());
+    assert_eq!(
+        PixelRange {
+            start: 65535,
+            end: 0
+        }
+        .pixel_count(),
+        65536
+    );
+}
+
+#[test]
+fn descending_ranges_preserve_masks_and_enforce_both_bounds_and_overlap_checks() {
+    let config = calibrated(profiles::living_room());
+    let mask = render::display_mask(&config, Some((12, 34)), true).unwrap();
+    let mut descending = config.clone();
+    let range = &mut descending.strip.digits[0].a[0];
+    std::mem::swap(&mut range.start, &mut range.end);
+    let range = &mut descending.strip.colon[0][0];
+    std::mem::swap(&mut range.start, &mut range.end);
+    descending.validate().unwrap();
+    assert_eq!(
+        render::display_mask(&descending, Some((12, 34)), true).unwrap(),
+        mask
+    );
+    assert_eq!(
+        Config::from_json(&descending.export_json().unwrap()).unwrap(),
+        descending
+    );
+    descending.strip.digits[0].a[0].start = descending.strip.pixel_count;
+    assert!(descending.validate().is_err());
+    assert!(
+        render::render(&descending, Some((12, 34)), 100, &red(), 0, true)
+            .iter()
+            .all(|p| *p == render::OFF)
+    );
+    descending.strip.digits[0].a[0] = PixelRange {
+        start: 105,
+        end: 98,
+    };
+    assert!(descending.validate().is_err());
 }
 
 #[test]

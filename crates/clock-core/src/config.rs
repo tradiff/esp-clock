@@ -32,6 +32,12 @@ impl ValidatedConfig {
     pub fn config(&self) -> &Config {
         &self.0
     }
+
+    pub fn raw_brightness(&self, level: u8) -> u8 {
+        let level = level.clamp(MIN_BRIGHTNESS, MAX_BRIGHTNESS);
+        let span = u16::from(self.calibrated_ceiling - self.minimum_brightness);
+        self.minimum_brightness + ((u16::from(level - MIN_BRIGHTNESS) * span + 49) / 99) as u8
+    }
 }
 
 impl std::ops::Deref for ValidatedConfig {
@@ -83,12 +89,64 @@ impl<'de> Deserialize<'de> for Color {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "PixelRangeInput")]
 pub struct PixelRange {
     pub start: u16,
     pub end: u16,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reversed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PixelRangeInput {
+    start: u16,
+    end: u16,
+    #[serde(default)]
+    reversed: bool,
+}
+
+impl From<PixelRangeInput> for PixelRange {
+    fn from(input: PixelRangeInput) -> Self {
+        let (start, end) = if input.reversed {
+            (input.end, input.start)
+        } else {
+            (input.start, input.end)
+        };
+        Self { start, end }
+    }
+}
+
+impl PixelRange {
+    pub fn bounds(self) -> std::ops::RangeInclusive<u16> {
+        self.start.min(self.end)..=self.start.max(self.end)
+    }
+
+    pub fn pixel_count(self) -> usize {
+        usize::from(self.start.abs_diff(self.end)) + 1
+    }
+}
+
+pub type Colon = [Vec<PixelRange>; 2];
+
+pub(crate) fn split_colon_ranges(mut ranges: Vec<PixelRange>) -> Colon {
+    let split = (ranges.len() / 2).max(1).min(ranges.len());
+    let lower = ranges.split_off(split);
+    [ranges, lower]
+}
+
+pub(crate) fn deserialize_colon<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Colon, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Input {
+        Segments(Colon),
+        Legacy(Vec<PixelRange>),
+    }
+    Ok(match Input::deserialize(deserializer)? {
+        Input::Segments(segments) => segments,
+        // Preserve the implicit dot grouping of configurations already saved on Devices.
+        Input::Legacy(ranges) => split_colon_ranges(ranges),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,7 +208,8 @@ pub struct Strip {
     #[serde(default = "default_color_gamma_tenths")]
     pub color_gamma_tenths: u8,
     pub digits: [Digit; 4],
-    pub colon: Vec<PixelRange>,
+    #[serde(deserialize_with = "deserialize_colon")]
+    pub colon: Colon,
 }
 
 fn default_pin() -> u8 {
@@ -314,21 +373,24 @@ impl Config {
             return Err("unsupported strip configuration".into());
         }
         let mut occupied = vec![false; usize::from(self.strip.pixel_count)];
-        for group in self
-            .strip
-            .digits
-            .iter()
-            .flat_map(Digit::segments)
-            .chain(std::iter::once(self.strip.colon.as_slice()))
-        {
+        if self.strip.colon.iter().all(Vec::is_empty) {
+            return Err("colon needs at least one range".into());
+        }
+        for group in self.strip.digits.iter().flat_map(Digit::segments).chain(
+            self.strip
+                .colon
+                .iter()
+                .filter(|ranges| !ranges.is_empty())
+                .map(Vec::as_slice),
+        ) {
             if group.is_empty() || group.len() > MAX_RANGES_PER_GROUP {
                 return Err("invalid range group".into());
             }
             for range in group {
-                if range.start > range.end || range.end >= self.strip.pixel_count {
+                if range.start >= self.strip.pixel_count || range.end >= self.strip.pixel_count {
                     return Err("pixel range out of bounds".into());
                 }
-                for pixel in range.start..=range.end {
+                for pixel in range.bounds() {
                     if std::mem::replace(&mut occupied[usize::from(pixel)], true) {
                         return Err("overlapping pixel ranges".into());
                     }

@@ -16,7 +16,16 @@ _Avoid_: LED
 The set of **Pixel** elements required to depict the current time, determined solely by clock time.
 
 **Display mask**:
-The sole set of illuminated **Pixel** elements (all others stay off): the **Time mask** when time is trustworthy, or the four middle-segment hyphens while awaiting trustworthy time, plus the colon when a fault is active.
+During normal clock operation, the sole set of illuminated **Pixel** elements (all others stay off): the **Time mask** when time is trustworthy, or the four middle-segment hyphens while awaiting trustworthy time, plus the colon when a fault is active.
+
+**Mapping test**:
+A temporary diagnostic display of selected **Pixel** ranges within **Mapping mode**, independent of the **Time mask**, used to identify their physical segment and direction. It is not an **Animation**.
+
+**Mapping mode**:
+An explicitly entered **Device** state for inspecting **Pixel** mappings instead of showing the time. Exiting restores normal clock output without saving mapping changes.
+
+**Colon dot**:
+The upper or lower colon segment. Each **Colon dot** has its own ordered **Pixel** ranges, independently of the other dot.
 
 **Animation**:
 A built-in static or changing pattern of nonblack colors—including a single solid color—applied to the **Display mask**.

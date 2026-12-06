@@ -38,7 +38,11 @@ fn registry_invariants_and_catalog_metadata() {
             .id()
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'));
-        assert!(seen_ids.insert(animation.id()), "duplicate id {}", animation.id());
+        assert!(
+            seen_ids.insert(animation.id()),
+            "duplicate id {}",
+            animation.id()
+        );
         assert!(!animation.name().is_empty());
         assert!(animation.params().len() <= MAX_ANIMATION_PARAMS);
 
@@ -64,8 +68,12 @@ fn registry_invariants_and_catalog_metadata() {
     assert_eq!(arr[0]["params"][0]["type"], "color");
     for id in ["color_loop", "wipe"] {
         let animation = arr.iter().find(|a| a["id"] == id).unwrap();
-        let direction = animation["params"].as_array().unwrap().iter()
-            .find(|p| p["key"] == "direction").unwrap();
+        let direction = animation["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["key"] == "direction")
+            .unwrap();
         assert_eq!(direction["type"], "enum");
         assert_eq!(
             direction["options"],
@@ -88,7 +96,15 @@ fn parameter_values_round_trip_and_reject_invalid_json_types() {
         assert_eq!(value, expected);
         assert_eq!(serde_json::to_string(&value).unwrap(), json);
     }
-    for json in ["2147483648", "-2147483649", "1.0", "true", "null", "[]", "{}"] {
+    for json in [
+        "2147483648",
+        "-2147483649",
+        "1.0",
+        "true",
+        "null",
+        "[]",
+        "{}",
+    ] {
         assert!(serde_json::from_str::<ParamValue>(json).is_err(), "{json}");
     }
 }
@@ -228,14 +244,15 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
 
     // Unknown animation config fails validation and keeps output off
     let mut cfg = calibrated(profiles::bedroom());
-    let mut json: serde_json::Value =
-        serde_json::from_slice(&cfg.export_json().unwrap()).unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&cfg.export_json().unwrap()).unwrap();
     json["default_animation"] = serde_json::json!({"id": "solid", "extra": true});
     assert!(Config::from_json(&serde_json::to_vec(&json).unwrap()).is_err());
     cfg.default_animation = anim("unknown", 50, &[]);
-    assert!(render::render(&cfg, Some((12, 0)), 20, &cfg.default_animation, 0, false)
-        .iter()
-        .all(|p| *p == OFF));
+    assert!(
+        render::render(&cfg, Some((12, 0)), 20, &cfg.default_animation, 0, false)
+            .iter()
+            .all(|p| *p == OFF)
+    );
 }
 
 #[test]
@@ -310,7 +327,8 @@ fn geometry_ordering_spares_and_reversed_lanes() {
 
     // Reversed lane mirrors segment_pos and x so folded living-room lanes align
     let mut living = profiles::living_room();
-    living.strip.digits[0].a[0].reversed = true;
+    let range = &mut living.strip.digits[0].a[0];
+    std::mem::swap(&mut range.start, &mut range.end);
     let geom = DisplayGeometry::from_strip(&living.strip);
     // Lane 0 (102..=105 reversed) should align in reverse with lane 1 (114..=117 forward)
     assert_eq!(geom.pixels[102].x, geom.pixels[117].x);
@@ -354,7 +372,9 @@ fn every_registered_animation_obeys_safety_mask_fault_and_nonblack_invariants() 
             for time in [Some((12, 0)), Some((1, 5)), Some((9, 59)), Some((11, 48))] {
                 for fault in [false, true] {
                     let mask = render::display_mask(&cfg, time, fault).unwrap();
-                    for (brightness, effective_b) in [(MIN_BRIGHTNESS, 2), (10, 9), (80, 64), (100, 80), (255, 80)] {
+                    for (brightness, effective_b) in
+                        [(MIN_BRIGHTNESS, 2), (10, 9), (80, 64), (100, 80), (255, 80)]
+                    {
                         let expected_fault = Color::new(
                             ((u16::from(FAULT_ORANGE.r) * u16::from(effective_b)) / 255) as u8,
                             ((u16::from(FAULT_ORANGE.g) * u16::from(effective_b)) / 255) as u8,
@@ -368,7 +388,8 @@ fn every_registered_animation_obeys_safety_mask_fault_and_nonblack_invariants() 
                                     assert_eq!(px, OFF, "unlit pixel {idx} nonzero");
                                 } else {
                                     assert_ne!(
-                                        px, OFF,
+                                        px,
+                                        OFF,
                                         "lit pixel {idx} black for {} b={brightness} phase={phase}",
                                         animation.id()
                                     );
@@ -382,7 +403,8 @@ fn every_registered_animation_obeys_safety_mask_fault_and_nonblack_invariants() 
                                         .strip
                                         .colon
                                         .iter()
-                                        .any(|r| (r.start..=r.end).contains(&(idx as u16)));
+                                        .flatten()
+                                        .any(|r| r.bounds().contains(&(idx as u16)));
                                     if fault && is_colon {
                                         assert_eq!(px, expected_fault);
                                     }
@@ -471,7 +493,12 @@ fn wipe_sweeps_monotonically_across_x_and_y() {
     );
     let frame = render::render(&cfg, Some((10, 48)), 255, &lr, 50_000, false);
     // Digit 0 segment b = pixel 7 (left side), Digit 3 segment b = pixel 14 (right side)
-    assert!(frame[7].b > frame[14].b, "L->R wipe left={:?} right={:?}", frame[7], frame[14]);
+    assert!(
+        frame[7].b > frame[14].b,
+        "L->R wipe left={:?} right={:?}",
+        frame[7],
+        frame[14]
+    );
 
     // Direction 1 (R->L) mid-pass: rightmost digit (3) has more color_b than leftmost digit (0)
     let rl = anim(
@@ -484,7 +511,12 @@ fn wipe_sweeps_monotonically_across_x_and_y() {
         ],
     );
     let frame = render::render(&cfg, Some((10, 48)), 255, &rl, 50_000, false);
-    assert!(frame[14].b > frame[7].b, "R->L wipe left={:?} right={:?}", frame[7], frame[14]);
+    assert!(
+        frame[14].b > frame[7].b,
+        "R->L wipe left={:?} right={:?}",
+        frame[7],
+        frame[14]
+    );
 
     // Direction 2 (B->T) mid-pass: bottom segment D has more color_b than top segment A
     let bt = anim(
@@ -498,7 +530,12 @@ fn wipe_sweeps_monotonically_across_x_and_y() {
     );
     let frame = render::render(&cfg, Some((10, 58)), 255, &bt, 50_000, false);
     // Digit 3 ('8'): A = pixel 0 (top), D = pixel 33 (bottom)
-    assert!(frame[33].b > frame[0].b, "B->T wipe bottom={:?} top={:?}", frame[33], frame[0]);
+    assert!(
+        frame[33].b > frame[0].b,
+        "B->T wipe bottom={:?} top={:?}",
+        frame[33],
+        frame[0]
+    );
 
     // Direction 3 (T->B) mid-pass: top segment A has more color_b than bottom segment D
     let tb = anim(
@@ -511,7 +548,12 @@ fn wipe_sweeps_monotonically_across_x_and_y() {
         ],
     );
     let frame = render::render(&cfg, Some((10, 58)), 255, &tb, 50_000, false);
-    assert!(frame[0].b > frame[33].b, "T->B wipe bottom={:?} top={:?}", frame[33], frame[0]);
+    assert!(
+        frame[0].b > frame[33].b,
+        "T->B wipe bottom={:?} top={:?}",
+        frame[33],
+        frame[0]
+    );
 }
 
 #[test]
@@ -540,17 +582,28 @@ fn digit_chase_traces_one_digit_at_a_time_left_to_right_and_wraps() {
     // Leading zero digit 0 must be completely off
     for seg in cfg.strip.digits[0].segments() {
         for r in seg {
-            for p in r.start..=r.end {
+            for p in r.bounds() {
                 assert_eq!(f1[usize::from(p)], OFF);
             }
         }
     }
 
     // Digit 1 ('9'): D (pixel 36) is step 0 -> strongly chased, A (pixel 3) is step 3 -> base blue
-    assert!(f1[36].r > f1[3].r, "numeral 9 should start at D: D={:?} A={:?}", f1[36], f1[3]);
+    assert!(
+        f1[36].r > f1[3].r,
+        "numeral 9 should start at D: D={:?} A={:?}",
+        f1[36],
+        f1[3]
+    );
     // Digits 2 & 3 are inactive at this point in the cycle (tail is 1.25 steps, so all of digit 2 & start of digit 3 are base blue)
-    assert_eq!(f1[1], base_blue, "digit 2 A should still be base blue while digit 1 traces");
-    assert_eq!(f1[33], base_blue, "digit 3 D should still be base blue while digit 1 traces");
+    assert_eq!(
+        f1[1], base_blue,
+        "digit 2 A should still be base blue while digit 1 traces"
+    );
+    assert_eq!(
+        f1[33], base_blue,
+        "digit 3 D should still be base blue while digit 1 traces"
+    );
 
     // The colon is traced between the hours and minutes, one dot at a time.
     let top = render::render(&cfg, Some((9, 9)), 255, &chase, 122_000, false);
@@ -566,15 +619,37 @@ fn digit_chase_traces_one_digit_at_a_time_left_to_right_and_wraps() {
 
     // Phase 8 * 18_000 + 14_000 is digit 2 ('0') step 0.
     let f2 = render::render(&cfg, Some((9, 9)), 255, &chase, 158_000, false);
-    assert!(f2[1].r > f2[34].r, "numeral 0 should start at A: A={:?} D={:?}", f2[1], f2[34]);
-    assert_eq!(f2[36], base_blue, "digit 1 D should be back to base blue while digit 2 traces");
-    assert_eq!(f2[33], base_blue, "digit 3 D should still be base blue while digit 2 traces");
+    assert!(
+        f2[1].r > f2[34].r,
+        "numeral 0 should start at A: A={:?} D={:?}",
+        f2[1],
+        f2[34]
+    );
+    assert_eq!(
+        f2[36], base_blue,
+        "digit 1 D should be back to base blue while digit 2 traces"
+    );
+    assert_eq!(
+        f2[33], base_blue,
+        "digit 3 D should still be base blue while digit 2 traces"
+    );
 
     // Phase 14 * 18_000 + 14_000 is digit 3 ('9') step 0.
     let f3 = render::render(&cfg, Some((9, 9)), 255, &chase, 266_000, false);
-    assert!(f3[33].r > f3[0].r, "digit 3 numeral 9 should start at D: D={:?} A={:?}", f3[33], f3[0]);
-    assert_eq!(f3[36], base_blue, "digit 1 D should be base blue while digit 3 traces");
-    assert_eq!(f3[1], base_blue, "digit 2 A should be base blue while digit 3 traces");
+    assert!(
+        f3[33].r > f3[0].r,
+        "digit 3 numeral 9 should start at D: D={:?} A={:?}",
+        f3[33],
+        f3[0]
+    );
+    assert_eq!(
+        f3[36], base_blue,
+        "digit 1 D should be base blue while digit 3 traces"
+    );
+    assert_eq!(
+        f3[1], base_blue,
+        "digit 2 A should be base blue while digit 3 traces"
+    );
 
     // Full loop wraps back to identical state: 20 * 18_000.
     let f_wrap = render::render(&cfg, Some((9, 9)), 255, &chase, 360_000 + 14_000, false);
@@ -599,7 +674,11 @@ fn digit_chase_traces_eight_through_g_twice() {
     for (step, pixel) in [0, 14, 17, 30, 33, 31, 17, 13].into_iter().enumerate() {
         let phase = (14 + step as u64) * 18_000 + 14_000;
         let frame = render::render(&cfg, Some((9, 8)), 255, &chase, phase, false);
-        assert!(frame[pixel].r > 0, "step {step}, pixel {pixel}: {:?}", frame[pixel]);
+        assert!(
+            frame[pixel].r > 0,
+            "step {step}, pixel {pixel}: {:?}",
+            frame[pixel]
+        );
     }
     // A long tail may overlap both passes; the stronger pass wins.
     chase.params.insert("tail".into(), ParamValue::Integer(90));
@@ -610,8 +689,22 @@ fn digit_chase_traces_eight_through_g_twice() {
     living.calibrated_ceiling = 255;
     living.strip.color_gamma_tenths = 10;
     chase.params.insert("tail".into(), ParamValue::Integer(10));
-    let start = render::render(&living, Some((9, 8)), 255, &chase, 20 * 18_000 + 5_400, false);
-    let end = render::render(&living, Some((9, 8)), 255, &chase, 20 * 18_000 + 16_200, false);
+    let start = render::render(
+        &living,
+        Some((9, 8)),
+        255,
+        &chase,
+        20 * 18_000 + 5_400,
+        false,
+    );
+    let end = render::render(
+        &living,
+        Some((9, 8)),
+        255,
+        &chase,
+        20 * 18_000 + 16_200,
+        false,
+    );
     assert!(start[27].r > 0);
     assert_eq!(start[24], Color::new(0, 0, 255));
     assert!(end[24].r > 0);
@@ -636,10 +729,10 @@ fn digit_chase_traces_colon_on_both_layouts_and_handles_one_dot() {
         // 10:09 has two hour digits: 1 (2 segments) followed by 0 (6).
         let top = render::render(&cfg, Some((10, 9)), 255, &chase, 158_000, false);
         let bottom = render::render(&cfg, Some((10, 9)), 255, &chase, 176_000, false);
-        for index in cfg.strip.colon[0].start..=cfg.strip.colon[0].end {
+        for index in cfg.strip.colon[0][0].start..=cfg.strip.colon[0][0].end {
             assert!(top[usize::from(index)].r > 0);
         }
-        for index in cfg.strip.colon[1].start..=cfg.strip.colon[1].end {
+        for index in cfg.strip.colon[1][0].start..=cfg.strip.colon[1][0].end {
             assert_eq!(top[usize::from(index)], Color::new(0, 0, 255));
             assert!(bottom[usize::from(index)].r > 0);
         }
@@ -648,7 +741,7 @@ fn digit_chase_traces_colon_on_both_layouts_and_handles_one_dot() {
     let mut cfg = calibrated(profiles::bedroom());
     cfg.calibrated_ceiling = 255;
     cfg.strip.color_gamma_tenths = 10;
-    cfg.strip.colon.truncate(1);
+    cfg.strip.colon[1].clear();
     // No gap is reserved for a missing second dot.
     let minute = render::render(&cfg, Some((9, 9)), 255, &chase, 140_000, false);
     assert!(minute[1].r > 0);
