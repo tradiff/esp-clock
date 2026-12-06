@@ -1,6 +1,7 @@
 mod color_loop;
 mod digit_chase;
 mod orbit;
+mod ripple;
 mod signal_bloom;
 mod solid;
 mod wipe;
@@ -308,6 +309,7 @@ pub static ANIMATIONS: &[&dyn Animation] = &[
     &color_loop::ColorLoop,
     &digit_chase::DigitChase,
     &orbit::Orbit,
+    &ripple::Ripple,
     &signal_bloom::SignalBloom,
 ];
 

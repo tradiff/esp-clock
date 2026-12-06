@@ -445,6 +445,16 @@ const PREVIEW_RENDERERS = {
       return rgbToHex(...gradientRgb(animation.params?.colors, Math.floor(angle * 1536) + offset));
     };
   },
+  ripple(animation, phase) {
+    const time = phase / 50000;
+    return item => {
+      const x = item.x / 65535, y = item.y / 65535;
+      const first = Math.hypot((x - .2) * 2, y - .25);
+      const second = Math.hypot((x - .8) * 2, y - .75);
+      const wave = Math.sin(first * 9 - time) * Math.cos(second * 7 - time * .7);
+      return rgbToHex(...gradientRgb(animation.params.colors, Math.floor((wave + 1) * .5 * 1535)));
+    };
+  },
   signal_bloom(animation, phase) {
     const span = 360000;
     const colors = animation.params.pulse_colors;

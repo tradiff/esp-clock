@@ -55,6 +55,25 @@ test("Signal Bloom preview cycles through pulse colors", () => {
   assert.deepEqual(colors, ["#ff0000", "#00ff00", "#ff0000"]);
 });
 
+test("Ripple preview changes colors across the display and over time", () => {
+  const { context, svg } = clock();
+  vm.runInContext(`
+    config.strip.color_gamma_tenths = 10;
+    animationCatalog.push({id:"ripple",params:[{key:"colors",type:"gradient"}]});
+    lastStatus.animation = {id:"ripple",params:{colors:{stops:[
+      {position:0,color:"#FF0000"},{position:50,color:"#0000FF"}
+    ]}}};
+  `, context);
+  const colors = phase => {
+    context.paintClockPreview(phase);
+    return svg.children.filter(p => p.attrs.class === "seg seg-on").map(p => p.style.fill);
+  };
+  const first = colors(0);
+  const later = colors(50000);
+  assert.ok(new Set(first).size > 1);
+  assert.notDeepEqual(first, later);
+});
+
 function strip() {
   let index = 0;
   return {

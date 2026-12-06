@@ -593,6 +593,55 @@ fn orbit_rotates_the_custom_gradient_around_the_display() {
 }
 
 #[test]
+fn ripple_uses_the_gradient_across_space_and_time() {
+    let mut config = AnimationConfig::default_for(find("ripple").unwrap());
+    let colors: ParamValue = serde_json::from_str(
+        r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}"##,
+    )
+    .unwrap();
+    config.params.insert("colors".into(), colors);
+    let (animation, params) = config.resolve().unwrap();
+    let ParamValue::Gradient(gradient) = colors else {
+        unreachable!()
+    };
+    let geometry = DisplayGeometry {
+        pixels: [(0, 0), (65535, 65535), (32768, 32768)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (x, y))| PixelInfo {
+                index: index as u16,
+                location: PixelLocation::Spare,
+                x,
+                y,
+            })
+            .collect(),
+    };
+    let render = |phase| {
+        let mut out = [OFF; 3];
+        animation.render(
+            &FrameContext {
+                geometry: &geometry,
+                mask: &[true, true, false],
+                digits: [DigitGlyph::Blank; 4],
+                colon_lit: false,
+                phase,
+            },
+            &params,
+            &mut out,
+        );
+        out
+    };
+    assert_eq!(
+        render(0),
+        [gradient.color_at(95), gradient.color_at(914), OFF]
+    );
+    assert_eq!(
+        render(50_000),
+        [gradient.color_at(717), gradient.color_at(293), OFF]
+    );
+}
+
+#[test]
 fn color_list_validates_and_signal_bloom_cycles_pulse_colors() {
     let colors: ParamValue = serde_json::from_str(r##"["#FF0000","#00FF00"]"##).unwrap();
     assert_eq!(
