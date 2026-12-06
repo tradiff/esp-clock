@@ -24,5 +24,6 @@ __pycache__/
 .pytest_cache/
 
 # Browser automation artifacts
+.playwright-cli/
 .agents/
 skills-lock.json
