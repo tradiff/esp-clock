@@ -46,8 +46,8 @@ const animations = [
     ]
   },
   {
-    id: "color_loop",
-    name: "Color loop",
+    id: "wipe",
+    name: "Wipe",
     params: [
       { key: "spread", label: "Spread", type: "integer", min: 0, max: 100, default: 0 },
       { key: "direction", label: "Direction", type: "enum", default: 0, options: [
@@ -59,18 +59,6 @@ const animations = [
         { position: 33, color: "#00FF00" }, { position: 50, color: "#00FFFF" },
         { position: 67, color: "#0000FF" }, { position: 83, color: "#FF00FF" }
       ] } }
-    ]
-  },
-  {
-    id: "wipe",
-    name: "Wipe",
-    params: [
-      { key: "color_a", label: "Color A", type: "color", default: "#FF0000" },
-      { key: "color_b", label: "Color B", type: "color", default: "#0000FF" },
-      { key: "direction", label: "Direction", type: "enum", default: 0, options: [
-        { value: 0, label: "Right" }, { value: 1, label: "Left" },
-        { value: 2, label: "Up" }, { value: 3, label: "Down" }
-      ] }
     ]
   }
 ];
@@ -192,7 +180,7 @@ function findEnumInputs(key) {
   vm.runInContext("paintClockPreview(0)", context);
   assert.equal(segment.style.fill.toLowerCase(), "#6600ff");
   config.strip.color_gamma_tenths = 28;
-  status.animation = { id: "color_loop", speed: 50, params: { spread: 0, direction: 0, colors: { stops: [
+  status.animation = { id: "wipe", speed: 50, params: { spread: 0, direction: 0, colors: { stops: [
     { position: 0, color: "#FF0000" }, { position: 17, color: "#FFFF00" },
     { position: 33, color: "#00FF00" }, { position: 50, color: "#00FFFF" },
     { position: 67, color: "#0000FF" }, { position: 83, color: "#FF00FF" }
@@ -336,22 +324,7 @@ function findEnumInputs(key) {
   assert.equal(element("notice").attrs.role, "alert");
   assert.equal(element("toast").dataset.tone, "error");
 
-  // Integer parameters still use sliders.
-  requests.length = 0;
-  element("brightness").value = "50";
-  element("animationId").value = "color_loop";
-  await element("animationId").onchange();
-  const spreadRange = findParamRange("spread");
-  const spreadInput = findParamInput("spread");
-  assert(spreadRange && spreadRange.type === "range");
-  assert(spreadInput && spreadInput.type === "number");
-  spreadRange.value = "7";
-  await spreadRange.oninput();
-  assert.equal(spreadInput.value, "7");
-  assert.equal(requests[1].body.animation.params.spread, 7);
-  assert.equal(requests[1].body.animation.params.direction, 0);
-
-  // Switching to Wipe shows speed slider, renders 3 params with defaults, and posts ad_hoc
+  // Switching to Wipe shows speed and its default parameters.
   requests.length = 0;
   element("brightness").value = "50";
   element("animationId").value = "wipe";
@@ -369,10 +342,22 @@ function findEnumInputs(key) {
       animation: {
         id: "wipe",
         speed: 50,
-        params: { color_a: "#FF0000", color_b: "#0000FF", direction: 0 }
+        params: { spread: 0, direction: 0, colors: animations[1].params[2].default }
       }
     }
   }]);
+
+  // Integer parameters use sliders.
+  requests.length = 0;
+  const spreadRange = findParamRange("spread");
+  const spreadInput = findParamInput("spread");
+  assert(spreadRange && spreadRange.type === "range");
+  assert(spreadInput && spreadInput.type === "number");
+  spreadRange.value = "7";
+  await spreadRange.oninput();
+  assert.equal(spreadInput.value, "7");
+  assert.equal(requests[0].body.animation.params.spread, 7);
+  assert.equal(requests[0].body.animation.params.direction, 0);
 
   // Speed slider and integer param updates work and reject out-of-range integers
   requests.length = 0;
@@ -384,11 +369,11 @@ function findEnumInputs(key) {
   // Enum parameters use a single-choice group and preserve the numeric API value.
   requests.length = 0;
   vm.runInContext(`syncAnimationForm({
-    id: "wipe", speed: 72, params: { color_a: "#FF0000", color_b: "#0000FF", direction: 3 }
+    id: "wipe", speed: 72, params: { spread: 0, colors: ${JSON.stringify(animations[1].params[2].default)}, direction: 3 }
   })`, context);
   assert.deepEqual(findEnumInputs("direction").map(input => input.checked), [false, false, false, true]);
   vm.runInContext(`syncAnimationForm({
-    id: "wipe", speed: 72, params: { color_a: "#FF0000", color_b: "#0000FF", direction: 0 }
+    id: "wipe", speed: 72, params: { spread: 0, colors: ${JSON.stringify(animations[1].params[2].default)}, direction: 0 }
   })`, context);
   const directions = findEnumInputs("direction");
   assert.equal(directions.length, 4);
@@ -427,7 +412,7 @@ function findEnumInputs(key) {
         animation: {
           id: "wipe",
           speed: 72,
-          params: { color_a: "#FF0000", color_b: "#0000FF", direction: 2 }
+          params: { spread: 0, colors: animations[1].params[2].default, direction: 2 }
         }
       }
     },

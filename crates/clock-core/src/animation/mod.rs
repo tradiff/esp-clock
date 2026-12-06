@@ -1,4 +1,3 @@
-mod color_loop;
 mod digit_chase;
 mod solid;
 mod wipe;
@@ -13,7 +12,7 @@ pub const MIN_SPEED: u8 = 1;
 pub const MAX_SPEED: u8 = 100;
 pub const DEFAULT_SPEED: u8 = 50;
 
-pub const STARTUP_ANIMATION_ID: &str = "color_loop";
+pub const STARTUP_ANIMATION_ID: &str = "wipe";
 pub const STARTUP_SPEED: u8 = 50;
 pub const STARTUP_SPREAD: i32 = 100;
 
@@ -158,9 +157,9 @@ pub const RAINBOW: Gradient = Gradient {
 };
 
 impl Gradient {
-    pub fn color_at(self, hue: u16) -> Color {
+    pub fn color_at(self, position: u16) -> Color {
         let stops = &self.stops[..self.len as usize];
-        let position = u32::from(hue % 1536) * 100;
+        let position = u32::from(position % 1536) * 100;
         let next = stops
             .iter()
             .position(|s| u32::from(s.position) * 1536 > position)
@@ -255,7 +254,6 @@ pub trait Animation: Sync {
 
 pub static ANIMATIONS: &[&dyn Animation] = &[
     &solid::Solid,
-    &color_loop::ColorLoop,
     &wipe::Wipe,
     &digit_chase::DigitChase,
 ];
@@ -265,7 +263,7 @@ pub fn find(id: &str) -> Option<&'static dyn Animation> {
 }
 
 pub fn startup_animation() -> (&'static dyn Animation, ResolvedParams) {
-    let animation = &color_loop::ColorLoop;
+    let animation = &wipe::Wipe;
     let defs = animation.params();
     let mut values = [ParamValue::Integer(0); MAX_ANIMATION_PARAMS];
     for (value, def) in values.iter_mut().zip(defs) {

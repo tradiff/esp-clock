@@ -18,7 +18,7 @@ fn calibrated(mut config: Config) -> Config {
 
 fn anim(id: &str, speed: u8, pairs: &[(&str, ParamValue)]) -> AnimationConfig {
     let mut params = BTreeMap::new();
-    if id == "color_loop" {
+    if id == "wipe" {
         params.insert(
             "colors".into(),
             ParamValue::Gradient(clock_core::animation::RAINBOW),
@@ -72,8 +72,14 @@ fn registry_invariants_and_catalog_metadata() {
     assert!(arr[0].get("uses_speed").is_none());
     assert_eq!(arr[0]["params"][0]["key"], "color");
     assert_eq!(arr[0]["params"][0]["type"], "color");
-    for id in ["color_loop", "wipe"] {
-        let animation = arr.iter().find(|a| a["id"] == id).unwrap();
+    {
+        let animation = arr.iter().find(|a| a["id"] == "wipe").unwrap();
+        assert_eq!(animation["name"], "Wipe");
+        assert!(animation["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["key"] == "colors" && p["type"] == "gradient"));
         let direction = animation["params"]
             .as_array()
             .unwrap()
@@ -117,17 +123,13 @@ fn parameter_values_round_trip_and_reject_invalid_json_types() {
 
 #[test]
 fn animation_settings_round_trip() {
-    for json in [
-        r##"{"id":"color_loop","speed":50,"params":{"spread":64,"direction":0,"colors":{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}}}"##,
-        r##"{"id":"wipe","speed":49,"params":{"color_a":"#BD8AFF","color_b":"#ACE6FF","direction":3}}"##,
-    ] {
-        let animation: AnimationConfig = serde_json::from_str(json).unwrap();
-        animation.validate().unwrap();
-        assert_eq!(
-            serde_json::to_value(&animation).unwrap(),
-            serde_json::from_str::<serde_json::Value>(json).unwrap()
-        );
-    }
+    let json = r##"{"id":"wipe","speed":50,"params":{"spread":64,"direction":0,"colors":{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}}}"##;
+    let animation: AnimationConfig = serde_json::from_str(json).unwrap();
+    animation.validate().unwrap();
+    assert_eq!(
+        serde_json::to_value(&animation).unwrap(),
+        serde_json::from_str::<serde_json::Value>(json).unwrap()
+    );
 }
 
 #[test]
@@ -167,7 +169,7 @@ fn gradient_stops_validate_round_trip_and_wrap() {
 }
 
 #[test]
-fn startup_uses_color_loop_defaults_with_startup_spread() {
+fn startup_uses_wipe_defaults_with_startup_spread() {
     use clock_core::animation::{startup_animation, STARTUP_SPREAD};
     let (animation, startup) = startup_animation();
     let (_, defaults) = AnimationConfig::default_for(animation).resolve().unwrap();
@@ -191,9 +193,9 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
 
     // Missing param
     assert!(anim("solid", 50, &[]).validate().is_err());
-    let mut color_loop = AnimationConfig::default_for(find("color_loop").unwrap());
-    color_loop.params.remove("colors");
-    assert!(color_loop.validate().is_err());
+    let mut wipe = AnimationConfig::default_for(find("wipe").unwrap());
+    wipe.params.remove("colors");
+    assert!(wipe.validate().is_err());
 
     // Extra param
     assert!(anim(
@@ -212,7 +214,7 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
         .validate()
         .is_err());
     assert!(anim(
-        "color_loop",
+        "wipe",
         50,
         &[
             ("spread", ParamValue::Color(Color::new(255, 0, 0))),
@@ -240,7 +242,7 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
 
     // Integer out of bounds
     assert!(anim(
-        "color_loop",
+        "wipe",
         50,
         &[
             ("spread", ParamValue::Integer(-1)),
@@ -250,7 +252,7 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
     .validate()
     .is_err());
     assert!(anim(
-        "color_loop",
+        "wipe",
         50,
         &[
             ("spread", ParamValue::Integer(101)),
@@ -261,7 +263,7 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
     .is_err());
     for direction in [-1, 4] {
         assert!(anim(
-            "color_loop",
+            "wipe",
             50,
             &[
                 ("spread", ParamValue::Integer(50)),
@@ -271,25 +273,13 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
         .validate()
         .is_err());
     }
-    assert!(anim(
-        "wipe",
-        50,
-        &[
-            ("color_a", ParamValue::Color(Color::new(255, 0, 0))),
-            ("color_b", ParamValue::Color(Color::new(0, 0, 255))),
-            ("direction", ParamValue::Integer(4)),
-        ],
-    )
-    .validate()
-    .is_err());
-
     // JSON rejects float, bool, null, unknown fields, and bad colors
     for bad_json in [
         r##"{"type":"solid","color":"#FF0000"}"##,
         r##"{"id":"solid","speed":50,"params":{"color":"#FF0000"},"extra":1}"##,
-        r##"{"id":"color_loop","speed":50,"params":{"spread":1.5}}"##,
-        r##"{"id":"color_loop","speed":50,"params":{"spread":true}}"##,
-        r##"{"id":"color_loop","speed":50,"params":{"spread":null}}"##,
+        r##"{"id":"wipe","speed":50,"params":{"spread":1.5}}"##,
+        r##"{"id":"wipe","speed":50,"params":{"spread":true}}"##,
+        r##"{"id":"wipe","speed":50,"params":{"spread":null}}"##,
         r##"{"id":"solid","speed":50,"params":{"color":"#GG0000"}}"##,
     ] {
         assert!(
@@ -471,14 +461,14 @@ fn every_registered_animation_obeys_safety_mask_fault_and_nonblack_invariants() 
 }
 
 #[test]
-fn color_loop_direction_controls_spatial_axis_and_travel() {
+fn wipe_direction_controls_spatial_axis_and_travel() {
     let mut cfg = calibrated(profiles::bedroom());
     cfg.strip.color_gamma_tenths = 10;
     cfg.calibrated_ceiling = 255;
 
     // Direction 0 (L->R) vs 1 (R->L): with spread > 0, top/bottom of same digit match, left/right differ and reverse.
     let lr = anim(
-        "color_loop",
+        "wipe",
         50,
         &[
             ("spread", ParamValue::Integer(50)),
@@ -486,7 +476,7 @@ fn color_loop_direction_controls_spatial_axis_and_travel() {
         ],
     );
     let rl = anim(
-        "color_loop",
+        "wipe",
         50,
         &[
             ("spread", ParamValue::Integer(50)),
@@ -503,7 +493,7 @@ fn color_loop_direction_controls_spatial_axis_and_travel() {
 
     // Direction 2 (B->T) vs 3 (T->B): top (A=0) and bottom (D=33) differ, and equal-y pixels across digits match.
     let bt = anim(
-        "color_loop",
+        "wipe",
         50,
         &[
             ("spread", ParamValue::Integer(50)),
@@ -511,7 +501,7 @@ fn color_loop_direction_controls_spatial_axis_and_travel() {
         ],
     );
     let tb = anim(
-        "color_loop",
+        "wipe",
         50,
         &[
             ("spread", ParamValue::Integer(50)),
@@ -525,87 +515,6 @@ fn color_loop_direction_controls_spatial_axis_and_travel() {
     assert_eq!(f_bt[3], f_bt[0]);
     assert_eq!(f_tb[3], f_tb[0]);
     assert_ne!(f_bt[0], f_tb[0]);
-}
-
-#[test]
-fn wipe_sweeps_monotonically_across_x_and_y() {
-    let mut cfg = calibrated(profiles::bedroom());
-    cfg.strip.color_gamma_tenths = 10; // linear for clear channel assertions
-    cfg.calibrated_ceiling = 255;
-
-    // Direction 0 (L->R) mid-pass: leftmost digit (0) has more color_b (blue) than rightmost digit (3)
-    let lr = anim(
-        "wipe",
-        50,
-        &[
-            ("color_a", ParamValue::Color(Color::new(255, 0, 0))),
-            ("color_b", ParamValue::Color(Color::new(0, 0, 255))),
-            ("direction", ParamValue::Integer(0)),
-        ],
-    );
-    let frame = render::render(&cfg, Some((10, 48)), 255, &lr, 50_000, false);
-    // Digit 0 segment b = pixel 7 (left side), Digit 3 segment b = pixel 14 (right side)
-    assert!(
-        frame[7].b > frame[14].b,
-        "L->R wipe left={:?} right={:?}",
-        frame[7],
-        frame[14]
-    );
-
-    // Direction 1 (R->L) mid-pass: rightmost digit (3) has more color_b than leftmost digit (0)
-    let rl = anim(
-        "wipe",
-        50,
-        &[
-            ("color_a", ParamValue::Color(Color::new(255, 0, 0))),
-            ("color_b", ParamValue::Color(Color::new(0, 0, 255))),
-            ("direction", ParamValue::Integer(1)),
-        ],
-    );
-    let frame = render::render(&cfg, Some((10, 48)), 255, &rl, 50_000, false);
-    assert!(
-        frame[14].b > frame[7].b,
-        "R->L wipe left={:?} right={:?}",
-        frame[7],
-        frame[14]
-    );
-
-    // Direction 2 (B->T) mid-pass: bottom segment D has more color_b than top segment A
-    let bt = anim(
-        "wipe",
-        50,
-        &[
-            ("color_a", ParamValue::Color(Color::new(255, 0, 0))),
-            ("color_b", ParamValue::Color(Color::new(0, 0, 255))),
-            ("direction", ParamValue::Integer(2)),
-        ],
-    );
-    let frame = render::render(&cfg, Some((10, 58)), 255, &bt, 50_000, false);
-    // Digit 3 ('8'): A = pixel 0 (top), D = pixel 33 (bottom)
-    assert!(
-        frame[33].b > frame[0].b,
-        "B->T wipe bottom={:?} top={:?}",
-        frame[33],
-        frame[0]
-    );
-
-    // Direction 3 (T->B) mid-pass: top segment A has more color_b than bottom segment D
-    let tb = anim(
-        "wipe",
-        50,
-        &[
-            ("color_a", ParamValue::Color(Color::new(255, 0, 0))),
-            ("color_b", ParamValue::Color(Color::new(0, 0, 255))),
-            ("direction", ParamValue::Integer(3)),
-        ],
-    );
-    let frame = render::render(&cfg, Some((10, 58)), 255, &tb, 50_000, false);
-    assert!(
-        frame[0].b > frame[33].b,
-        "T->B wipe bottom={:?} top={:?}",
-        frame[33],
-        frame[0]
-    );
 }
 
 #[test]
@@ -809,7 +718,7 @@ fn display_renderer_advances_dynamic_animations_and_keeps_smooth_phase_on_speed_
         active_preset: None,
         brightness: 50,
         animation: anim(
-            "color_loop",
+            "wipe",
             50,
             &[
                 ("spread", ParamValue::Integer(20)),

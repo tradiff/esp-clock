@@ -154,7 +154,7 @@ function defaultAnimationConfig(def) {
 }
 
 function startupAnimation() {
-  const def = findAnimationDef("color_loop");
+  const def = findAnimationDef("wipe");
   if (!def) return null;
   const animation = defaultAnimationConfig(def);
   animation.params.spread = 100;
@@ -297,9 +297,9 @@ function validGradient(gradient) {
   });
 }
 
-function gradientRgb(gradient, hue) {
+function gradientRgb(gradient, position) {
   const stops = gradient.stops;
-  const at = ((Math.floor(hue) % 1536) + 1536) % 1536 * 100;
+  const at = ((Math.floor(position) % 1536) + 1536) % 1536 * 100;
   let next = stops.findIndex(stop => stop.position * 1536 > at);
   if (next < 0) next = 0;
   const prev = (next + stops.length - 1) % stops.length;
@@ -416,34 +416,16 @@ const PREVIEW_RENDERERS = {
     const color = animation.params?.color || "#FF0000";
     return () => color;
   },
-  color_loop(animation, phase) {
-    const baseHue = Math.floor(phase / 250) % 1536;
+  wipe(animation, phase) {
+    const basePosition = Math.floor(phase / 250) % 1536;
     const spread = Number(animation.params?.spread || 0);
     const dir = Number(animation.params?.direction || 0);
     const gradient = animation.params?.colors;
     return item => {
       const axis = dir === 0 ? item.x : dir === 1 ? 65535 - item.x : dir === 2 ? 65535 - item.y : item.y;
       const offset = Math.floor((axis * spread * 1536) / (65535 * 100)) % 1536;
-      const [r, g, b] = gradientRgb(gradient, baseHue + 1536 - offset);
+      const [r, g, b] = gradientRgb(gradient, basePosition + 1536 - offset);
       return rgbToHex(r, g, b);
-    };
-  },
-  wipe(animation, phase) {
-    const a = hexToRgb(animation.params?.color_a || "#FF0000");
-    const b = hexToRgb(animation.params?.color_b || "#0000FF");
-    const dir = Number(animation.params?.direction || 0);
-    const cycle = 200000;
-    const half = 100000;
-    const edge = 12000;
-    const pos = phase % cycle;
-    const [from, to, passPos] = pos < half ? [a, b, pos] : [b, a, pos - half];
-    const front = -edge + (passPos * (65535 + edge * 2)) / half;
-    return item => {
-      const axis = dir === 0 ? item.x : dir === 1 ? 65535 - item.x : dir === 2 ? 65535 - item.y : item.y;
-      const delta = front - axis;
-      const t = delta <= -edge / 2 ? 0 : delta >= edge / 2 ? 1 : (delta + edge / 2) / edge;
-      const [r, g, bl] = blendNormalizedRgb(from, to, t);
-      return rgbToHex(r, g, bl);
     };
   },
   digit_chase(animation, phase, glyphs, colonOn, colonSteps) {
@@ -998,7 +980,7 @@ function paintClockPreview(phase) {
   const ps = previewState();
   if (!svg || !ps) return;
 
-  if (!ps.animation || (ps.animation.id === "color_loop" && !validGradient(ps.animation.params?.colors))) {
+  if (!ps.animation || (ps.animation.id === "wipe" && !validGradient(ps.animation.params?.colors))) {
     for (const seg of svg.querySelectorAll?.("[data-digit], [data-colon]") || []) {
       seg.setAttribute("class", "seg");
       if (seg.style) seg.style.fill = "";

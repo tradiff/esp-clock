@@ -42,11 +42,11 @@ test("gradient dialog edits a draft, cancels, applies, and redistributes", () =>
   vm.runInContext(`
     sendLiveNow = () => {};
     config = {};
-    animationCatalog = [{id:"color_loop", params:[{key:"colors",label:"Colors",type:"gradient",
+    animationCatalog = [{id:"wipe", params:[{key:"colors",label:"Colors",type:"gradient",
       default:{stops:[{position:25,color:"#FF0000"},{position:75,color:"#0000FF"}]}}]}];
     document.getElementById("brightness").value = "20";
     document.getElementById("animationSpeed").value = "50";
-    document.getElementById("animationId").value = "color_loop";
+    document.getElementById("animationId").value = "wipe";
     renderParamFields(animationCatalog[0], {});
   `, context);
   const button = elements.get("animationParams").children[0].children[1];
@@ -76,7 +76,7 @@ test("gradient dialog edits a draft, cancels, applies, and redistributes", () =>
   assert.equal(vm.runInContext(`rgbToHex(...gradientRgb({stops:[
     {position:25,color:"#FF0000"},{position:75,color:"#0000FF"}
   ]}, 0))`, context), "#fd00ff");
-  assert.equal(vm.runInContext(`PREVIEW_RENDERERS.color_loop(
+  assert.equal(vm.runInContext(`PREVIEW_RENDERERS.wipe(
     {params:{spread:0,direction:0,colors:animationCatalog[0].params[0].default}},
     384 * 250)({x:0,y:0})`, context), "#ff0000");
   assert.equal(vm.runInContext(`rgbToHex(...gradientRgb({stops:[
@@ -85,9 +85,9 @@ test("gradient dialog edits a draft, cancels, applies, and redistributes", () =>
     {position:67,color:"#0000FF"},{position:83,color:"#FF00FF"}
   ]}, 128))`, context), "#ff7d00");
   const swatches = vm.runInContext(`[
-    makeSwatchChip({id:"color_loop",params:{colors:{stops:[
+    makeSwatchChip({id:"wipe",params:{colors:{stops:[
       {position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}}),
-    makeSwatchChip({id:"color_loop",params:{colors:{stops:[
+    makeSwatchChip({id:"wipe",params:{colors:{stops:[
       {position:0,color:"#00FF00"},{position:50,color:"#FFFFFF"}]}}})
   ]`, context);
   assert.notEqual(swatches[0].style["--swatch"], swatches[1].style["--swatch"]);

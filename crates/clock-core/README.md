@@ -15,11 +15,11 @@ The raw minimum is at least 2, keeping the green channel of fault orange
 live under `animation` behind a shared `Animation` trait and static
 `ANIMATIONS` registry, consuming physical `(x, y)` and digit/segment/glyph
 geometry from `geometry::DisplayGeometry`. Unknown-time startup uses the
-built-in `color_loop` Animation with fixed startup parameters (`speed: 50`,
+built-in `wipe` Animation with fixed startup parameters (`speed: 50`,
 `spread: 100`) and `startup_brightness`. The output colors are RGB; the driver
 applies the configured strip color order.
 
-Color loop accepts a `colors` gradient Parameter with 2–7 ordered stops:
+Wipe accepts a `colors` gradient Parameter with 2–7 ordered stops:
 `{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}`.
 Positions are unique integers from 0–100 around a loop; 0 and 100 are the
 same point and cannot both contain stops. The last stop blends

@@ -136,7 +136,7 @@ const _: () = {
 };
 
 /// Invalid inputs fail off. Brightness above 100 is clamped.
-/// Unknown time always uses startup brightness and the startup color_loop animation.
+/// Unknown time always uses startup brightness and the startup Wipe Animation.
 pub fn render(
     config: &Config,
     time: Option<(u8, u8)>,
