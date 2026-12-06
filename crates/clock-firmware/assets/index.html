@@ -236,6 +236,35 @@
   <button type="button" id="toastClose" class="toast-close" aria-label="Dismiss message">&times;</button>
 </div>
 
+<dialog id="colorDialog" class="dialog" aria-labelledby="colorTitle">
+  <form id="colorForm" class="dialog-body">
+    <h2 id="colorTitle">Choose color</h2>
+    <div class="color-preview">
+      <span id="colorPreview" class="color-preview-swatch"></span>
+      <span>Selected color <strong id="colorPreviewValue"></strong></span>
+    </div>
+    <div class="color-controls">
+      <div>
+        <div class="color-control-label"><label for="colorHue">Hue</label><output id="colorHueValue"></output></div>
+        <input id="colorHue" class="color-hue" type="range" min="0" max="359" value="0">
+      </div>
+      <div>
+        <div class="color-control-label"><label for="colorSaturation">Saturation</label><output id="colorSaturationValue"></output></div>
+        <input id="colorSaturation" class="color-saturation" type="range" min="0" max="100" value="100">
+      </div>
+      <div>
+        <label for="colorHex">Hex</label>
+        <input id="colorHex" class="mono-input" type="text" maxlength="7" spellcheck="false" aria-describedby="colorError">
+        <p id="colorError" class="inline-error" role="alert" hidden></p>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="colorCancel" class="btn-ghost">Cancel</button>
+      <button type="submit" class="btn-primary">Use color</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="confirmDialog" class="dialog">
   <form method="dialog" class="dialog-body">
     <h2 id="confirmTitle">Confirm action</h2>

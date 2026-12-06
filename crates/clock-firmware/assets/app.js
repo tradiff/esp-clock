@@ -192,8 +192,58 @@ function normalizeHexColor(raw) {
   const value = parseHexColor(raw);
   const channels = [1, 3, 5].map(offset => parseInt(value.slice(offset, offset + 2), 16));
   const maximum = Math.max(...channels);
-  if (!maximum) throw Error("Color cannot be black (#000000)");
+  if (!maximum) return "#FFFFFF";
   return `#${channels.map(c => Math.round(c * 255 / maximum).toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+}
+
+let colorTarget = null;
+
+function colorFromHueSaturation(hue, saturation) {
+  const chroma = saturation / 100;
+  const x = chroma * (1 - Math.abs((hue / 60) % 2 - 1));
+  const channels = hue < 60 ? [chroma, x, 0] : hue < 120 ? [x, chroma, 0]
+    : hue < 180 ? [0, chroma, x] : hue < 240 ? [0, x, chroma]
+    : hue < 300 ? [x, 0, chroma] : [chroma, 0, x];
+  return rgbToHex(...channels.map(c => (c + 1 - chroma) * 255)).toUpperCase();
+}
+
+function setColorPicker(hex, syncControls = true) {
+  if (syncControls) {
+    const [r, g, b] = hexToRgb(hex).map(c => c / 255);
+    const max = Math.max(r, g, b);
+    const delta = max - Math.min(r, g, b);
+    if (delta) {
+      const h = max === r ? ((g - b) / delta + 6) % 6
+        : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+      $("colorHue").value = Math.round(h * 60) % 360;
+    }
+    $("colorSaturation").value = Math.round(delta / max * 100);
+  }
+  $("colorHex").value = hex;
+  $("colorPreview").style.setProperty("--swatch", hex);
+  $("colorPreviewValue").textContent = hex;
+  $("colorHueValue").textContent = `${$("colorHue").value}°`;
+  $("colorSaturationValue").textContent = `${$("colorSaturation").value}%`;
+  $("colorSaturation").style.setProperty("--hue", colorFromHueSaturation(Number($("colorHue").value), 100));
+  setHidden($("colorError"), true);
+}
+
+function openColorDialog(input, dot, value, label) {
+  colorTarget = { input, dot, value };
+  $("colorTitle").textContent = `Choose ${label.toLowerCase()}`;
+  setColorPicker(normalizeHexColor(input.value));
+  $("colorDialog").showModal();
+}
+
+function readColorHex() {
+  try {
+    setColorPicker(normalizeHexColor($("colorHex").value));
+    return true;
+  } catch (error) {
+    $("colorError").textContent = error.message;
+    setHidden($("colorError"), false);
+    return false;
+  }
 }
 
 function hexToRgb(hex) {
@@ -407,13 +457,8 @@ function buildRangeField({ rangeId, numberId, label, min, max, value, paramKey }
   number.inputMode = "numeric";
   number.value = String(value);
   if (paramKey) {
-    if (number.dataset) {
-      number.dataset.paramKey = paramKey;
-      number.dataset.paramType = "integer";
-    } else {
-      setAttr(number, "data-param-key", paramKey);
-      setAttr(number, "data-param-type", "integer");
-    }
+    if (number.dataset) number.dataset.paramKey = paramKey;
+    else setAttr(number, "data-param-key", paramKey);
   }
 
   wireRangeSlider({
@@ -514,42 +559,21 @@ function renderParamFields(def, values) {
     }
 
     const row = makeEl("div", "param-row");
-    const label = makeEl("label", "", `${p.label} (#RRGGBB)`);
+    const label = makeEl("label", "", p.label);
     label.htmlFor = inputId;
 
-    const inputRow = makeEl("div", "param-input-row");
+    const input = makeEl("button", "color-trigger");
+    input.type = "button";
+    input.id = inputId;
+    input.value = String(rawVal);
+    input.dataset.paramKey = p.key;
+    input.dataset.liveControl = "1";
     const dot = makeEl("span", "swatch-chip");
     if (dot.style) dot.style.setProperty("--swatch", String(rawVal));
-    appendTo(inputRow, dot);
-
-    const input = makeEl("input", "mono-input");
-    input.id = inputId;
-    input.type = "text";
-    input.maxLength = 7;
-    input.placeholder = "#RRGGBB";
-    input.spellcheck = false;
-    input.value = String(rawVal);
-    if (input.dataset) {
-      input.dataset.paramKey = p.key;
-      input.dataset.paramType = p.type;
-      input.dataset.liveControl = "1";
-    } else {
-      setAttr(input, "data-param-key", p.key);
-      setAttr(input, "data-param-type", p.type);
-      setAttr(input, "data-live-control", "1");
-    }
-
-    input.oninput = () => {
-      try {
-        const hex = parseHexColor(input.value);
-        if (dot.style) dot.style.setProperty("--swatch", hex);
-      } catch (_) {}
-      return scheduleLiveSend(120);
-    };
-    input.onchange = () => sendLiveNow({ strict: true, syncColor: true });
-
-    appendTo(inputRow, input);
-    appendTo(row, label, inputRow);
+    const value = makeEl("span", "mono-input", String(rawVal));
+    appendTo(input, dot, value, makeEl("span", "color-trigger-action", "Change"));
+    input.onclick = () => openColorDialog(input, dot, value, p.label);
+    appendTo(row, label, input);
     appendTo(container, row);
   }
 }
@@ -627,8 +651,6 @@ function currentLivePayload({ strict = false, syncColor = true } = {}) {
         return null;
       }
       if (syncColor) input.value = normalized;
-      const dot = input.previousElementSibling;
-      if (dot?.style) dot.style.setProperty("--swatch", normalized);
       params[p.key] = normalized;
     } else {
       const n = Number(raw);
@@ -1435,6 +1457,7 @@ async function ensureCatalog() {
 }
 
 function isEditingLiveInput() {
+  if ($("colorDialog")?.open) return true;
   const el = document.activeElement;
   if (!el) return false;
   return el.id === "animationId" || Boolean(el.dataset?.liveControl || el.dataset?.paramKey);
@@ -1703,6 +1726,24 @@ for (const tab of document.querySelectorAll?.(".tab") || []) {
 if ($("toastClose")) $("toastClose").onclick = () => setHidden($("toast"), true);
 if ($("renameCancel")) $("renameCancel").onclick = () => $("renameDialog")?.close?.();
 if ($("savePresetCancel")) $("savePresetCancel").onclick = () => closeInlineSavePreset();
+
+for (const id of ["colorHue", "colorSaturation"]) {
+  if ($(id)) $(id).oninput = () => {
+    setColorPicker(colorFromHueSaturation(Number($("colorHue").value), Number($("colorSaturation").value)), false);
+  };
+}
+if ($("colorHex")) $("colorHex").onchange = readColorHex;
+if ($("colorCancel")) $("colorCancel").onclick = () => $("colorDialog").close();
+if ($("colorForm")) $("colorForm").onsubmit = e => {
+  e.preventDefault();
+  if (!colorTarget || !readColorHex()) return;
+  const hex = $("colorHex").value;
+  colorTarget.input.value = hex;
+  colorTarget.dot.style.setProperty("--swatch", hex);
+  colorTarget.value.textContent = hex;
+  $("colorDialog").close();
+  return sendLiveNow({ strict: true, syncColor: true });
+};
 
 if ($("resume")) {
   $("resume").onclick = () => action(

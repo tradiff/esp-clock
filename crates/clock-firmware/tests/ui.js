@@ -29,6 +29,10 @@ function makeMockEl(id = "") {
 function element(id) {
   if (!elements.has(id)) {
     elements.set(id, makeMockEl(id));
+    if (id === "colorDialog") {
+      elements.get(id).showModal = function () { this.open = true; };
+      elements.get(id).close = function () { this.open = false; };
+    }
   }
   return elements.get(id);
 }
@@ -227,8 +231,9 @@ function findEnumInputs(key) {
   assert.equal(vm.runInContext("brightnessText(100)", context), "100");
   assert.equal(vm.runInContext("brightnessText(101)", context), "—");
   const preservedColor = findParamInput("color");
-  preservedColor.value = "#00FF00";
-  await preservedColor.onchange();
+  preservedColor.onclick();
+  element("colorHex").value = "#00FF00";
+  await element("colorForm").onsubmit({ preventDefault() {} });
   assert.equal(requests[0].body.brightness, 3);
   requests.length = 0;
   element("brightness").value = "1";
@@ -269,14 +274,17 @@ function findEnumInputs(key) {
   await vm.runInContext("refresh()", context);
   assert.equal(configFetches, fetchesAfterFirst + 1);
 
-  // Live color text input takes effect immediately and normalizes color
   element("brightness").value = "100";
   element("brightness").min = "1";
   element("brightness").max = "100";
   const colorInput = findParamInput("color");
   assert(colorInput);
-  colorInput.value = "6600ff";
-  await colorInput.oninput();
+  colorInput.onclick();
+  element("colorHex").value = "330080";
+  await vm.runInContext("refresh()", context);
+  assert.equal(findParamInput("color"), colorInput);
+  assert.equal(requests.length, 0);
+  await element("colorForm").onsubmit({ preventDefault() {} });
   assert.equal(colorInput.value, "#6600FF");
   assert.deepEqual(requests, [{
     path: "/api/live",
@@ -287,6 +295,28 @@ function findEnumInputs(key) {
       animation: { id: "solid", speed: 50, params: { color: "#6600FF" } }
     }
   }]);
+  colorInput.onclick();
+  element("colorHue").value = "240";
+  element("colorHue").oninput();
+  element("colorSaturation").value = "0";
+  element("colorSaturation").oninput();
+  assert.equal(element("colorHex").value, "#FFFFFF");
+  element("colorSaturation").value = "100";
+  element("colorSaturation").oninput();
+  assert.equal(element("colorHex").value, "#0000FF");
+  element("colorHex").value = "#000000";
+  element("colorHex").onchange();
+  assert.equal(element("colorHex").value, "#FFFFFF");
+  element("colorCancel").onclick();
+  assert.equal(colorInput.value, "#6600FF");
+  assert.equal(requests.length, 1);
+  colorInput.onclick();
+  element("colorHex").value = "bad";
+  await element("colorForm").onsubmit({ preventDefault() {} });
+  assert.equal(element("colorDialog").open, true);
+  assert.equal(element("colorError").hidden, false);
+  assert.equal(requests.length, 1);
+  element("colorCancel").onclick();
 
   // Out-of-bounds brightness is rejected on change instead of silently clamped
   element("brightness").value = "150";
