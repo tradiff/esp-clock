@@ -128,13 +128,10 @@ adding/removing/reordering ranges, inclusive endpoints, and individual range dir
 Move up/down preserves the selected physical range and changes only the draft
 until Save mapping. Range order determines the preview lanes within each segment.
 Range endpoints encode direction: `20–25` and `25–20` address the same Pixels in
-opposite directions. Reverse swaps the two inputs. Saved configurations containing
-`reversed` still load with their direction preserved; exports use endpoints only.
+opposite directions. Reverse swaps the two inputs.
 Every digit segment and at least one colon dot must have a range before saving;
 incomplete drafts are allowed. Unassigned Pixels remain spares. Colon dots are
 independent segments with their own ranges: `colon: [[upper ranges], [lower ranges]]`.
-Existing saved flat colon ranges still load using their previous upper/lower split;
-exports and saves use the explicit two-group form. No extra ranges are added.
 
 Opening Mapping only edits a local draft. Enter mapping mode explicitly using the
 toggle at the top to send the preview test to the physical Device. The browser

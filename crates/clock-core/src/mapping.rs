@@ -1,6 +1,5 @@
 use crate::config::{
-    deserialize_colon, Colon, Color, Config, Digit, PixelRange, Strip, ValidatedConfig,
-    MAX_JSON_BYTES,
+    Colon, Color, Config, Digit, PixelRange, Strip, ValidatedConfig, MAX_JSON_BYTES,
 };
 use crate::render::OFF;
 use serde::Deserialize;
@@ -14,7 +13,6 @@ pub const MAX_MAPPING_BYTES: usize = 2 * MAX_JSON_BYTES + 1024;
 #[serde(deny_unknown_fields)]
 pub struct Mapping {
     pub digits: [Digit; 4],
-    #[serde(deserialize_with = "deserialize_colon")]
     pub colon: Colon,
 }
 

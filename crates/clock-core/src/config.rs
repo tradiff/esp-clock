@@ -89,30 +89,10 @@ impl<'de> Deserialize<'de> for Color {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "PixelRangeInput")]
+#[serde(deny_unknown_fields)]
 pub struct PixelRange {
     pub start: u16,
     pub end: u16,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PixelRangeInput {
-    start: u16,
-    end: u16,
-    #[serde(default)]
-    reversed: bool,
-}
-
-impl From<PixelRangeInput> for PixelRange {
-    fn from(input: PixelRangeInput) -> Self {
-        let (start, end) = if input.reversed {
-            (input.end, input.start)
-        } else {
-            (input.start, input.end)
-        };
-        Self { start, end }
-    }
 }
 
 impl PixelRange {
@@ -126,28 +106,6 @@ impl PixelRange {
 }
 
 pub type Colon = [Vec<PixelRange>; 2];
-
-pub(crate) fn split_colon_ranges(mut ranges: Vec<PixelRange>) -> Colon {
-    let split = (ranges.len() / 2).max(1).min(ranges.len());
-    let lower = ranges.split_off(split);
-    [ranges, lower]
-}
-
-pub(crate) fn deserialize_colon<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Colon, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Input {
-        Segments(Colon),
-        Legacy(Vec<PixelRange>),
-    }
-    Ok(match Input::deserialize(deserializer)? {
-        Input::Segments(segments) => segments,
-        // Preserve the implicit dot grouping of configurations already saved on Devices.
-        Input::Legacy(ranges) => split_colon_ranges(ranges),
-    })
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -208,7 +166,6 @@ pub struct Strip {
     #[serde(default = "default_color_gamma_tenths")]
     pub color_gamma_tenths: u8,
     pub digits: [Digit; 4],
-    #[serde(deserialize_with = "deserialize_colon")]
     pub colon: Colon,
 }
 

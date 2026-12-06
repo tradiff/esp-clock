@@ -16,6 +16,26 @@ function preview() {
   return context;
 }
 
+test("Orbit preview rotates the gradient in either direction and wraps", () => {
+  const context = preview();
+  assert.deepEqual(Array.from(vm.runInContext(`(() => {
+    const animation = {params:{direction:0,colors:{stops:[
+      {position:0,color:"#FF0000"},{position:25,color:"#00FF00"},
+      {position:50,color:"#0000FF"},{position:75,color:"#FFFFFF"}]}}};
+    const points = [{x:65535,y:32768},{x:32767,y:65535},{x:0,y:32768},{x:32768,y:0}];
+    const frames = [0, 384 * 592, 1536 * 592].map(phase =>
+      points.map(point => PREVIEW_RENDERERS.orbit(animation, phase)(point)));
+    animation.params.direction = 1;
+    frames.push(points.map(point => PREVIEW_RENDERERS.orbit(animation, 384 * 592)(point)));
+    return frames;
+  })()`, context), row => Array.from(row)), [
+    ["#ff0000", "#00ff00", "#0001ff", "#ffffff"],
+    ["#00ff00", "#0000ff", "#fefeff", "#ff0000"],
+    ["#ff0000", "#00ff00", "#0001ff", "#ffffff"],
+    ["#ffffff", "#ff0000", "#01ff00", "#0000ff"]
+  ]);
+});
+
 function strip() {
   let index = 0;
   return {

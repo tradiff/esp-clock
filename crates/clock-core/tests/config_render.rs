@@ -130,30 +130,20 @@ fn exact_segment_wiring_matches_reference_for_both_devices() {
         }
     }
     assert_eq!(
-        profiles::bedroom()
-            .strip
-            .colon
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>(),
-        vec![
-            PixelRange { start: 10, end: 10 },
-            PixelRange { start: 27, end: 27 }
+        profiles::bedroom().strip.colon,
+        [
+            vec![PixelRange { start: 10, end: 10 }],
+            vec![PixelRange { start: 27, end: 27 }]
         ]
     );
     assert_eq!(
-        profiles::living_room()
-            .strip
-            .colon
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>(),
-        vec![
-            PixelRange { start: 60, end: 65 },
-            PixelRange {
+        profiles::living_room().strip.colon,
+        [
+            vec![PixelRange { start: 60, end: 65 }],
+            vec![PixelRange {
                 start: 186,
                 end: 191,
-            }
+            }]
         ]
     );
 }
@@ -507,15 +497,8 @@ fn json_roundtrip_limits_redaction_and_invalid_fields() {
 }
 
 #[test]
-fn colon_segments_load_saved_flat_ranges_and_preserve_independent_groups() {
-    let config = calibrated(profiles::living_room());
-    let mut json = serde_json::to_value(&config).unwrap();
-    json["strip"]["colon"] =
-        serde_json::to_value(config.strip.colon.iter().flatten().collect::<Vec<_>>()).unwrap();
-    let loaded = Config::from_json(&serde_json::to_vec(&json).unwrap()).unwrap();
-    assert_eq!(loaded, config);
-
-    let mut edited = loaded;
+fn colon_segments_preserve_independent_groups() {
+    let mut edited = calibrated(profiles::living_room());
     let range = edited.strip.colon[0][0];
     edited.strip.colon[0] = vec![
         PixelRange { end: 62, ..range },
@@ -535,13 +518,10 @@ fn colon_segments_load_saved_flat_ranges_and_preserve_independent_groups() {
 }
 
 #[test]
-fn range_endpoints_encode_direction_and_load_saved_direction_flags() {
+fn range_endpoints_encode_direction() {
     for (json, start, end) in [
         (r#"{"start":20,"end":25}"#, 20, 25),
         (r#"{"start":25,"end":20}"#, 25, 20),
-        (r#"{"start":20,"end":25,"reversed":true}"#, 25, 20),
-        (r#"{"start":20,"end":25,"reversed":false}"#, 20, 25),
-        (r#"{"start":20,"end":20,"reversed":true}"#, 20, 20),
     ] {
         let range: PixelRange = serde_json::from_str(json).unwrap();
         assert_eq!(range, PixelRange { start, end });

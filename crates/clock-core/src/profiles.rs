@@ -3,7 +3,7 @@
 
 use crate::animation::AnimationConfig;
 use crate::config::{
-    split_colon_ranges, Color, Config, Digit, PixelRange, Strip, DEFAULT_COLOR_GAMMA_TENTHS,
+    Colon, Color, Config, Digit, PixelRange, Strip, DEFAULT_COLOR_GAMMA_TENTHS,
     DEFAULT_COLOR_ORDER, DEFAULT_DATA_PIN, DEFAULT_STRIP_TYPE, DEFAULT_TIMEZONE, SCHEMA_VERSION,
 };
 
@@ -25,7 +25,7 @@ fn digit(groups: &[&[(u16, u16)]; 7]) -> Digit {
     }
 }
 
-fn profile(hostname: &str, count: u16, digits: [Digit; 4], colon: Vec<PixelRange>) -> Config {
+fn profile(hostname: &str, count: u16, digits: [Digit; 4], colon: Colon) -> Config {
     Config {
         version: SCHEMA_VERSION,
         hostname: hostname.into(),
@@ -37,7 +37,7 @@ fn profile(hostname: &str, count: u16, digits: [Digit; 4], colon: Vec<PixelRange
             color_order: DEFAULT_COLOR_ORDER,
             color_gamma_tenths: DEFAULT_COLOR_GAMMA_TENTHS,
             digits,
-            colon: split_colon_ranges(colon),
+            colon,
         },
         calibration_confirmed: false,
         calibrated_ceiling: 10,
@@ -75,9 +75,9 @@ pub fn bedroom() -> Config {
         "bedroom-clock.local",
         38,
         digits,
-        vec![
-            PixelRange { start: 10, end: 10 },
-            PixelRange { start: 27, end: 27 },
+        [
+            vec![PixelRange { start: 10, end: 10 }],
+            vec![PixelRange { start: 27, end: 27 }],
         ],
     )
 }
@@ -125,12 +125,12 @@ pub fn living_room() -> Config {
         "livingroom-clock.local",
         252,
         digits,
-        vec![
-            PixelRange { start: 60, end: 65 },
-            PixelRange {
+        [
+            vec![PixelRange { start: 60, end: 65 }],
+            vec![PixelRange {
                 start: 186,
                 end: 191,
-            },
+            }],
         ],
     )
 }
