@@ -426,8 +426,8 @@ fn layout_bounds_overlap_missing_and_resource_limits_rejected() {
             .iter()
             .all(|p| *p == render::OFF));
         let mut invalid = config.clone();
-        invalid.strip.digits[0].a[0] = PixelRange { start: 4, end: 3 };
-        assert!(invalid.validate().is_err());
+        invalid.strip.digits[0].a[0] = config.strip.digits[0].b[0];
+        assert_eq!(invalid.validate(), Err("overlapping pixel ranges".into()));
         let mut invalid = config.clone();
         invalid.strip.colon[0] = invalid.strip.digits[0].a.clone();
         assert!(invalid.validate().is_err());

@@ -225,15 +225,15 @@ function renderMappingRanges() {
       };
       row.append(input);
     }
-    const direction = mappingRangeButton(`Reverse range ${index + 1}`, "M4 6h12m-4-4 4 4-4 4M16 14H4m4-4-4 4 4 4");
-    direction.dataset.range = index;
-    direction.dataset.field = "direction";
-    direction.onclick = () => mappingAction(async () => {
+    const reverse = mappingRangeButton(`Reverse range ${index + 1}`, "M4 6h12m-4-4 4 4-4 4M16 14H4m4-4-4 4 4 4");
+    reverse.dataset.range = index;
+    reverse.dataset.field = "reverse";
+    reverse.onclick = () => mappingAction(async () => {
       [range.start, range.end] = [range.end, range.start];
       renderMapping();
     });
     const actions = makeEl("div", "mapping-range-actions");
-    actions.append(direction);
+    actions.append(reverse);
     for (const [offset, label, path] of [
       [-1, "up", "M10 16V4m-5 5 5-5 5 5"],
       [1, "down", "M10 4v12m-5-5 5 5 5-5"]
