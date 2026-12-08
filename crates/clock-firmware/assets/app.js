@@ -34,6 +34,9 @@ let offlineError = null;
 let rebootWatch = false;
 let activeTab = "control";
 let editingRuleMinute = null;
+let editingPreset = null;
+let lastSentLive = null;
+let savingPreset = false;
 
 // Coalescing immediate live-control state
 let liveDebounceTimer = null;
@@ -929,6 +932,7 @@ async function flushLiveQueue() {
         const payload = liveQueuedPayload;
         liveQueuedPayload = null;
         await api("/api/live", "POST", payload);
+        lastSentLive = payload;
         setLiveError("");
         if (lastStatus) {
           lastStatus.active_preset = null;
@@ -1431,9 +1435,15 @@ function renderStatus(status) {
   }
 
   const locked = writesLocked(status);
-  for (const id of ["openSavePreset", "savePreset", "putRule", "setDefault", "import"]) {
-    if ($(id)) $(id).disabled = locked || (id === "openSavePreset" && !config);
+  for (const id of ["updatePreset", "openSavePreset", "savePreset", "putRule", "setDefault", "import"]) {
+    if ($(id)) $(id).disabled = locked || (id === "openSavePreset" && !config) ||
+      (savingPreset && ["updatePreset", "openSavePreset", "savePreset"].includes(id));
   }
+  if ($("updatePreset")) {
+    $("updatePreset").textContent = editingPreset ? `Save ${editingPreset}` : "Save";
+    $("updatePreset").hidden = !editingPreset;
+  }
+  if ($("openSavePreset")) $("openSavePreset").className = editingPreset ? "btn-secondary" : "btn-primary";
 
   renderBanners(status);
   renderClockPreview();
@@ -1531,31 +1541,64 @@ function openInlineSavePreset() {
     notice(error.message, "error");
     return;
   }
-  if ($("saveName")) $("saveName").value = lastStatus?.active_preset || "";
+  if ($("saveName")) $("saveName").value = "";
   updateSavePresetButtonLabel();
   setHidden($("saveInlineForm"), false);
+  setHidden($("presetActions"), true);
   if ($("saveName") && typeof $("saveName").focus === "function") $("saveName").focus();
 }
 
 function closeInlineSavePreset() {
   setHidden($("saveInlineForm"), true);
+  setHidden($("presetActions"), false);
 }
 
-async function saveCurrentToPreset(name, trigger = null) {
+async function saveCurrentToPreset(name, trigger = null, update = false) {
   const trimmed = String(name || "").trim();
   if (!trimmed) {
     notice("Enter a Preset name", "error");
     return false;
   }
-  const overwrite = presetMatchesName(trimmed);
-  const ok = await sendLiveNow({ strict: true });
-  if (!ok) return false;
-  const saved = await action(
-    () => api("/api/live", "POST", { action: "save_to_preset", name: trimmed, overwrite }),
-    { trigger, successText: overwrite ? `Overwrote "${trimmed}"` : `Saved Preset "${trimmed}"` }
-  );
-  if (saved) closeInlineSavePreset();
-  return saved;
+  if (savingPreset) return false;
+  savingPreset = true;
+  if (trigger) trigger.disabled = true;
+  try {
+    if (update) {
+      const latest = await api("/api/config");
+      if (!latest.presets?.some(p => p.name.toLowerCase() === trimmed.toLowerCase())) {
+        notice(`Preset "${trimmed}" no longer exists`, "error");
+        return false;
+      }
+      if (editingPreset !== trimmed) {
+        notice("The Preset being edited changed. Check the current selection before saving.", "error");
+        return false;
+      }
+    }
+    const overwrite = update || presetMatchesName(trimmed);
+    const ok = await sendLiveNow({ strict: true });
+    if (!ok) return false;
+    if (update && editingPreset !== trimmed) {
+      notice("The Preset being edited changed. Check the current selection before saving.", "error");
+      return false;
+    }
+    const saved = await action(
+      () => api("/api/live", "POST", { action: "save_to_preset", name: trimmed, overwrite }),
+      { trigger, successText: overwrite ? `Overwrote "${trimmed}"` : `Saved Preset "${trimmed}"` }
+    );
+    if (saved) {
+      editingPreset = config?.presets.find(p => p.name.toLowerCase() === trimmed.toLowerCase())?.name || trimmed;
+      lastSentLive = null;
+      closeInlineSavePreset();
+    }
+    return saved;
+  } catch (error) {
+    notice(error.message, "error");
+    return false;
+  } finally {
+    savingPreset = false;
+    if (lastStatus) renderStatus(lastStatus);
+    else if (trigger) trigger.disabled = false;
+  }
 }
 
 function makeSwatchChip(animation) {
@@ -1592,7 +1635,7 @@ function renderConfig(status) {
 
   if (list) {
     if (!config.presets.length) {
-      appendTo(list, makeEl("div", "empty-state", "No Presets yet. Adjust Live control and click Save as Preset."));
+      appendTo(list, makeEl("div", "empty-state", "No Presets yet. Adjust Live control and click Save new Preset."));
     } else {
       for (const preset of config.presets) {
         const isActive = status.active_preset && status.active_preset.toLowerCase() === preset.name.toLowerCase();
@@ -1618,7 +1661,11 @@ function renderConfig(status) {
         useBtn.type = "button";
         useBtn.disabled = Boolean(isActive);
         useBtn.onclick = () => action(
-          () => api("/api/live", "POST", { action: "select_preset", preset: preset.name }),
+          async () => {
+            await api("/api/live", "POST", { action: "select_preset", preset: preset.name });
+            editingPreset = null;
+            lastSentLive = null;
+          },
           { trigger: useBtn, successText: `Activated "${preset.name}"` }
         );
 
@@ -1753,7 +1800,18 @@ async function refresh(forceConfig = false) {
       renderConfig(status);
     }
 
+    if (editingPreset && (!presetMatchesName(editingPreset) ||
+        (status.active_preset && status.active_preset.toLowerCase() !== editingPreset.toLowerCase()))) {
+      editingPreset = null;
+    }
     if (!isLiveBusy() && !isEditingLiveInput()) {
+      const sameLive = lastSentLive && status.brightness === lastSentLive.brightness &&
+        status.animation?.id === lastSentLive.animation.id && status.animation?.speed === lastSentLive.animation.speed &&
+        JSON.stringify(Object.entries(status.animation.params || {}).sort()) ===
+          JSON.stringify(Object.entries(lastSentLive.animation.params || {}).sort());
+      editingPreset = status.active_preset || (sameLive ? editingPreset : null);
+      if (!presetMatchesName(editingPreset)) editingPreset = null;
+      if (!sameLive) lastSentLive = null;
       renderAnimationOptions();
       if (animationCatalog.length) {
         const targetAnim = status.animation || config?.default_animation || defaultAnimationConfig(animationCatalog[0]);
@@ -2066,7 +2124,11 @@ if ($("gradientApply")) $("gradientApply").onclick = () => {
 
 if ($("resume")) {
   $("resume").onclick = () => action(
-    () => api("/api/live", "POST", { action: "resume_schedule" }),
+    async () => {
+      await api("/api/live", "POST", { action: "resume_schedule" });
+      editingPreset = null;
+      lastSentLive = null;
+    },
     { trigger: $("resume"), successText: "Resumed Schedule" }
   );
 }
@@ -2097,16 +2159,12 @@ if ($("animationId")) {
 }
 
 if ($("openSavePreset")) $("openSavePreset").onclick = () => openInlineSavePreset();
+if ($("updatePreset")) $("updatePreset").onclick = () => saveCurrentToPreset(editingPreset, $("updatePreset"), true);
 if ($("saveName")) $("saveName").oninput = () => updateSavePresetButtonLabel();
 if ($("saveInlineForm")) {
   $("saveInlineForm").onsubmit = e => {
     e.preventDefault();
-    saveCurrentToPreset($("saveName").value, $("savePreset"));
-  };
-}
-if ($("savePreset")) {
-  $("savePreset").onclick = e => {
-    if (!e) return saveCurrentToPreset($("saveName").value, $("savePreset"));
+    return saveCurrentToPreset($("saveName").value, $("savePreset"));
   };
 }
 

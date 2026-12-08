@@ -63,7 +63,6 @@
             </div>
 
             <p id="liveError" class="inline-error" role="alert" hidden></p>
-
             <form id="saveInlineForm" class="save-inline" hidden>
               <label for="saveName">Save current Brightness and Animation as Preset</label>
               <div class="save-inline-row">
@@ -73,8 +72,9 @@
               </div>
             </form>
 
-            <div class="action-bar divider-top">
-              <button type="button" id="openSavePreset" class="btn-primary">Save as Preset</button>
+            <div id="presetActions" class="action-bar divider-top">
+              <button type="button" id="updatePreset" class="btn-primary" hidden>Save</button>
+              <button type="button" id="openSavePreset" class="btn-primary">Save new Preset</button>
             </div>
           </div>
         </div>

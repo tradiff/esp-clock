@@ -401,7 +401,7 @@ function findEnumInputs(key) {
   element("saveName").value = "Evening Wipe";
   element("saveName").oninput();
   assert.equal(element("savePreset").textContent, "Save");
-  await element("savePreset").onclick();
+  await element("saveInlineForm").onsubmit({ preventDefault() {} });
   assert.deepEqual(requests, [
     {
       path: "/api/live",
@@ -429,7 +429,7 @@ function findEnumInputs(key) {
   element("saveName").value = "night red";
   element("saveName").oninput();
   assert.equal(element("savePreset").textContent, "Overwrite");
-  await element("savePreset").onclick();
+  await element("saveInlineForm").onsubmit({ preventDefault() {} });
   assert.equal(requests[1].body.action, "save_to_preset");
   assert.equal(requests[1].body.name, "night red");
   assert.equal(requests[1].body.overwrite, true);

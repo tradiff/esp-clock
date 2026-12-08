@@ -896,6 +896,8 @@ button:disabled {
   align-items: center;
 }
 
+#updatePreset { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+
 .toolbar { margin-bottom: 0.9rem; }
 
 /* Interactive Preset & Schedule rows (flat divided rows, never nested cards) */
