@@ -1,6 +1,6 @@
 use chrono::NaiveDate;
 use clock_core::animation::AnimationConfig;
-use clock_core::config::{Color, Config, Preset, ScheduleRule};
+use clock_core::config::{Color, Config, LastLiveState, Preset, ScheduleRule};
 use clock_core::device_state::{
     save_live_state, BlobError, BlobKey, BlobStore, DeviceState, LiveCommand, PresetCommand,
 };
@@ -194,7 +194,7 @@ fn interrupted_rename_and_failed_config_write_preserve_recoverable_state() {
 }
 
 #[test]
-fn pending_verify_blocks_writes_and_active_preset_cannot_be_deleted_or_stale_on_put() {
+fn pending_verify_blocks_writes_and_active_preset_updates_on_put() {
     let mut store = FakeStore::default();
     let mut state = DeviceState::load(Some(&store));
     let now = utc(2026, 1, 15, 20, 0);
@@ -231,14 +231,6 @@ fn pending_verify_blocks_writes_and_active_preset_cannot_be_deleted_or_stale_on_
         .unwrap();
     assert_eq!(state.selection().unwrap().brightness, 80);
     assert!(state
-        .apply_preset(
-            &mut store,
-            PresetCommand::Delete { name: "Day".into() },
-            Duration::from_secs(3),
-            true,
-        )
-        .is_err());
-    assert!(state
         .due_live_state(Duration::from_secs(10), false)
         .is_none());
     assert!(state
@@ -251,6 +243,234 @@ fn pending_verify_blocks_writes_and_active_preset_cannot_be_deleted_or_stale_on_
             false,
         )
         .is_err());
+}
+
+#[test]
+fn deleting_active_preset_preserves_live_settings_across_reboot() {
+    let mut store = FakeStore::default();
+    let mut state = DeviceState::load(Some(&store));
+    let now = utc(2026, 1, 15, 20, 0);
+    let mut cfg = config();
+    cfg.presets.retain(|preset| preset.name == "Day");
+    state
+        .replace_config(&mut store, cfg, Some(now), true)
+        .unwrap();
+    state
+        .apply_live(
+            None,
+            LiveCommand::SelectPreset {
+                preset: "Day".into(),
+            },
+            Duration::from_secs(1),
+            true,
+        )
+        .unwrap();
+    state
+        .apply_preset(
+            &mut store,
+            PresetCommand::Put {
+                preset: Preset {
+                    name: "Day".into(),
+                    brightness: 80,
+                    animation: color(0, 255, 0),
+                },
+                overwrite: true,
+            },
+            Duration::from_secs(2),
+            true,
+        )
+        .unwrap();
+    let before = state.selection().unwrap().clone();
+    state
+        .apply_preset(
+            &mut store,
+            PresetCommand::Delete { name: "day".into() },
+            Duration::from_secs(3),
+            true,
+        )
+        .unwrap();
+    assert!(state.config().unwrap().preset("Day").is_none());
+    assert!(state.config().unwrap().presets.is_empty());
+    let live = state.selection().unwrap();
+    assert_eq!(live.active_preset, None);
+    assert_eq!(live.brightness, before.brightness);
+    assert_eq!(live.animation, before.animation);
+    assert!(state
+        .due_live_state(Duration::from_secs(30), true)
+        .is_none());
+
+    let mut rebooted = DeviceState::load(Some(&store));
+    rebooted.update_time(Some(now));
+    assert_eq!(rebooted.selection(), state.selection());
+}
+
+#[test]
+fn deleting_inactive_preset_keeps_pending_live_state_debounced() {
+    let mut store = FakeStore::default();
+    let mut state = DeviceState::load(Some(&store));
+    let now = utc(2026, 1, 15, 20, 0);
+    state
+        .replace_config(&mut store, config(), Some(now), true)
+        .unwrap();
+    state
+        .apply_live(
+            None,
+            LiveCommand::SelectPreset {
+                preset: "Day".into(),
+            },
+            Duration::from_secs(1),
+            true,
+        )
+        .unwrap();
+    state
+        .apply_preset(
+            &mut store,
+            PresetCommand::Delete {
+                name: "Night".into(),
+            },
+            Duration::from_secs(2),
+            true,
+        )
+        .unwrap();
+    let mut rebooted = DeviceState::load(Some(&store));
+    rebooted.update_time(Some(now));
+    assert_eq!(rebooted.selection().unwrap().active_preset, None);
+    assert!(state
+        .due_live_state(Duration::from_secs(3), true)
+        .is_none());
+    assert_eq!(
+        state.due_live_state(Duration::from_secs(4), true).unwrap().1,
+        LastLiveState::Preset {
+            preset: "Day".into()
+        }
+    );
+}
+
+#[test]
+fn interrupted_active_preset_deletion_preserves_previous_state() {
+    for failed_key in [BlobKey::LastLiveState, BlobKey::DisplayConfig] {
+        let mut store = FakeStore::default();
+        let mut state = DeviceState::load(Some(&store));
+        let now = utc(2026, 1, 15, 20, 0);
+        state
+            .replace_config(&mut store, config(), Some(now), true)
+            .unwrap();
+        state
+            .apply_live(
+                None,
+                LiveCommand::SelectPreset {
+                    preset: "Day".into(),
+                },
+                Duration::from_secs(1),
+                true,
+            )
+            .unwrap();
+        let (cfg, live, epoch) = state.due_live_state(Duration::from_secs(5), true).unwrap();
+        save_live_state(&mut store, cfg.config(), &live).unwrap();
+        state.finish_live_write(&live, epoch, Duration::from_secs(5), true);
+        let before = state.selection().unwrap().clone();
+
+        store.fail_write = Some(failed_key);
+        assert!(state
+            .apply_preset(
+                &mut store,
+                PresetCommand::Delete { name: "Day".into() },
+                Duration::from_secs(6),
+                true,
+            )
+            .is_err());
+        assert!(state.config().unwrap().preset("Day").is_some());
+        assert_eq!(state.selection(), Some(&before));
+        store.fail_write = None;
+        let mut rebooted = DeviceState::load(Some(&store));
+        rebooted.update_time(Some(now));
+        assert!(rebooted.config().unwrap().preset("Day").is_some());
+        assert_eq!(rebooted.selection(), Some(&before));
+    }
+}
+
+#[test]
+fn deleting_active_override_keeps_it_until_schedule_boundary() {
+    let mut store = FakeStore::default();
+    let mut state = DeviceState::load(Some(&store));
+    let mut cfg = config();
+    cfg.schedule = vec![ScheduleRule {
+        start_minute: 420,
+        preset: "Night".into(),
+    }];
+    let now = mst(2026, 1, 15, 8, 0);
+    state
+        .replace_config(&mut store, cfg, Some(now), true)
+        .unwrap();
+    state
+        .apply_live(
+            None,
+            LiveCommand::SelectPreset {
+                preset: "Day".into(),
+            },
+            Duration::from_secs(1),
+            true,
+        )
+        .unwrap();
+    let before = state.selection().unwrap().clone();
+    let boundary = state.override_boundary().unwrap();
+    state
+        .apply_preset(
+            &mut store,
+            PresetCommand::Delete { name: "Day".into() },
+            Duration::from_secs(2),
+            true,
+        )
+        .unwrap();
+    assert_eq!(state.override_boundary(), Some(boundary));
+    assert_eq!(state.selection().unwrap().active_preset, None);
+    assert_eq!(state.selection().unwrap().brightness, before.brightness);
+    assert_eq!(state.selection().unwrap().animation, before.animation);
+    let live = state.selection().unwrap().clone();
+    state.update_time(Some(boundary - 1));
+    assert_eq!(state.selection(), Some(&live));
+    let mut rebooted = DeviceState::load(Some(&store));
+    rebooted.update_time(Some(now));
+    assert_eq!(
+        rebooted.selection().unwrap().active_preset.as_deref(),
+        Some("Night")
+    );
+    state.update_time(Some(boundary));
+    assert_eq!(
+        state.selection().unwrap().active_preset.as_deref(),
+        Some("Night")
+    );
+}
+
+#[test]
+fn deleting_referenced_active_preset_leaves_selection_unchanged() {
+    for scheduled in [false, true] {
+        let mut cfg = config();
+        if scheduled {
+            cfg.schedule = vec![ScheduleRule {
+                start_minute: 420,
+                preset: "Day".into(),
+            }];
+        } else {
+            cfg.default_preset = Some("Day".into());
+        }
+        let mut store = FakeStore::default();
+        let mut state = DeviceState::load(Some(&store));
+        state
+            .replace_config(&mut store, cfg, Some(mst(2026, 1, 15, 8, 0)), true)
+            .unwrap();
+        let before = state.selection().unwrap().clone();
+        assert!(state
+            .apply_preset(
+                &mut store,
+                PresetCommand::Delete { name: "day".into() },
+                Duration::from_secs(1),
+                true,
+            )
+            .is_err());
+        assert!(state.config().unwrap().preset("Day").is_some());
+        assert_eq!(state.selection(), Some(&before));
+    }
 }
 
 #[test]

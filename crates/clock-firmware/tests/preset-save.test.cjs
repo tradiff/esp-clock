@@ -30,6 +30,7 @@ test("save updates the edited Preset while save as can create another", async ()
     schedule: []
   };
   const requests = [];
+  let deletePath;
   let failLive = false;
   let configGate = null;
   let liveGate = null;
@@ -54,6 +55,12 @@ test("save updates the edited Preset while save as can create another", async ()
           if (preset) Object.assign(preset, { brightness: status.brightness, animation: status.animation });
           else config.presets.push({ name: body.name, brightness: status.brightness, animation: status.animation });
           status.active_preset = body.name;
+          status.config_epoch++;
+        }
+        if (body.action === "delete") {
+          deletePath = path;
+          config.presets = config.presets.filter(p => p.name.toLowerCase() !== body.name.toLowerCase());
+          if (status.active_preset?.toLowerCase() === body.name.toLowerCase()) status.active_preset = null;
           status.config_epoch++;
         }
       }
@@ -145,4 +152,37 @@ test("save updates the edited Preset while save as can create another", async ()
   status.firmware = { pending_verify: true };
   await vm.runInContext("refresh()", context);
   assert.equal(element("updatePreset").disabled, true);
+
+  function findElement(node, matches) {
+    if (matches(node)) return node;
+    return (node.children || []).map(child => findElement(child, matches)).find(Boolean);
+  }
+  const deleteButton = () => findElement(element("presets"), node => node.type === "button" && node.textContent === "Delete");
+  assert.equal(deleteButton().disabled, true);
+  status.firmware = {};
+  await vm.runInContext("refresh()", context);
+  assert.equal(deleteButton().disabled, false);
+  config.default_preset = "Night";
+  await vm.runInContext("refresh(true)", context);
+  assert.equal(deleteButton().disabled, true);
+  config.default_preset = null;
+  config.schedule = [{ start_minute: 0, preset: "Night" }];
+  await vm.runInContext("refresh(true)", context);
+  assert.equal(deleteButton().disabled, true);
+  config.schedule = [];
+  await vm.runInContext("refresh(true)", context);
+  assert.equal(deleteButton().disabled, false);
+  requests.length = 0;
+  const brightness = status.brightness;
+  element("confirmDialog").showModal = function () {
+    assert.match(element("confirmMessage").textContent, /remain live as ad-hoc/);
+    this.returnValue = "confirm";
+    this.onclose();
+  };
+  await deleteButton().onclick();
+  assert.equal(deletePath, "/api/presets");
+  assert.deepEqual(requests, [{ action: "delete", name: "Night" }]);
+  assert(findElement(element("status"), node => node.textContent === "Ad-hoc"));
+  assert(findElement(element("status"), node => node.textContent === String(brightness)));
+  assert.equal(element("updatePreset").hidden, true);
 });

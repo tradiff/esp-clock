@@ -293,18 +293,19 @@ impl Controller {
     }
 
     pub fn delete_preset(&mut self, name: &str) -> Result<()> {
-        if self
-            .selection
-            .as_ref()
-            .and_then(|s| s.active_preset.as_deref())
-            .is_some_and(|active| crate::config::same_name(active, name))
-        {
-            return Err("preset is active".into());
-        }
         let mut candidate = self.config.config().clone();
         candidate.delete_preset(name)?;
         let validated = Self::validate_config(candidate)?;
         self.config = Arc::new(validated);
+        if let Some(selection) = &mut self.selection {
+            if selection
+                .active_preset
+                .take_if(|active| crate::config::same_name(active, name))
+                .is_some()
+            {
+                self.remember();
+            }
+        }
         Ok(())
     }
 }

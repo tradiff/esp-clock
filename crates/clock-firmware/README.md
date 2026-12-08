@@ -99,7 +99,9 @@ JSON requests require `Content-Type: application/json`, a nonzero
   - `{"action":"rename","old":"Old name","new":"New name"}`
   - `{"action":"delete","name":"Name"}`
   Names are JSON values, never path components. A Preset referenced by the
-  Schedule, default, or current live selection cannot be deleted.
+  Schedule or default cannot be deleted. Deleting the active Preset keeps its
+  current settings live as ad-hoc. With a Schedule, the override lasts until the
+  next boundary or reboot.
 - `POST /api/ota`: raw app-only `app.bin`, with
   `Content-Type: application/octet-stream` and an exact `Content-Length` no
   larger than the inactive application partition. Transfer encoding is not

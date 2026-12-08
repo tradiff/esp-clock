@@ -287,18 +287,27 @@ impl DeviceState {
             PresetCommand::Rename { old, new } => Some((old.clone(), new.clone())),
             _ => None,
         };
+        let was_active = candidate
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.active_preset.is_some());
         match command {
             PresetCommand::Put { preset, overwrite } => candidate.put_preset(preset, overwrite)?,
             PresetCommand::Rename { old, new } => candidate.rename_preset(&old, &new)?,
             PresetCommand::Delete { name } => candidate.delete_preset(&name)?,
         }
+        let save_live = was_active
+            && candidate
+                .selection
+                .as_ref()
+                .is_some_and(|selection| selection.active_preset.is_none());
         let persisted = self.persist_candidate(
             store,
             &candidate,
             rename
                 .as_ref()
                 .map(|(old, new)| (old.as_str(), new.as_str())),
-            false,
+            save_live,
         )?;
         self.controller = Some(candidate);
         self.remember(now);

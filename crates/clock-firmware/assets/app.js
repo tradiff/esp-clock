@@ -1453,7 +1453,6 @@ function presetReferences(name) {
   const refs = [];
   if (!config) return refs;
   const lower = name.toLowerCase();
-  if (lastStatus?.active_preset && lastStatus.active_preset.toLowerCase() === lower) refs.push("active live");
   if (config.default_preset && config.default_preset.toLowerCase() === lower) refs.push("default Preset");
   if (config.schedule?.some(r => r.preset.toLowerCase() === lower)) refs.push("Schedule");
   return refs;
@@ -1683,7 +1682,7 @@ function renderConfig(status) {
         delBtn.onclick = async () => {
           const ok = await confirmModal({
             title: `Delete Preset "${preset.name}"?`,
-            message: "This removes the saved Preset from Device storage.",
+            message: "This removes the saved Preset from Device storage. If active, its current settings remain live as ad-hoc.",
             okLabel: "Delete Preset",
             danger: true
           });
