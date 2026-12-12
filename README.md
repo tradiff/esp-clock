@@ -17,8 +17,9 @@ mise run test
 mise run build
 ```
 
-Host tests do not require hardware. The build produces `dist/app.bin` for OTA
-updates and `dist/fullrecovery.bin` for full recovery.
+Host tests include Rust and admin UI checks and do not require hardware.
+The build produces `dist/app.bin` for OTA updates and `dist/fullrecovery.bin`
+for full recovery.
 
 ## OTA updates
 

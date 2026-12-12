@@ -1,5 +1,6 @@
 "use strict";
 
+const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
@@ -149,7 +150,7 @@ function findEnumInputs(key) {
   ).filter(input => input.type === "radio" && input.name === `param_${key}`);
 }
 
-(async () => {
+test("live controls, previews, Presets, Schedule editing, and OTA safeguards", async () => {
   await vm.runInContext("refresh()", context);
   assert.equal(catalogFetches, 1);
   assert.equal(element("brightness").value, 20);
@@ -198,8 +199,8 @@ function findEnumInputs(key) {
   const colonPreview = vm.runInContext(`(() => {
     const animation = { params: { base_color: "#0000FF", chase_color: "#FF0000", tail: 25 } };
     const glyphs = [null, 9, 0, 9];
-    const top = PREVIEW_RENDERERS.digit_chase(animation, 122000, glyphs, true);
-    const bottom = PREVIEW_RENDERERS.digit_chase(animation, 140000, glyphs, true);
+    const top = PREVIEW_RENDERERS.digit_chase(animation, 122000, glyphs, true, 2);
+    const bottom = PREVIEW_RENDERERS.digit_chase(animation, 140000, glyphs, true, 2);
     return [top({colonDot: 0}), top({colonDot: 1}), bottom({colonDot: 1})];
   })()`, context);
   assert.notEqual(colonPreview[0].toLowerCase(), "#0000ff");
@@ -209,14 +210,14 @@ function findEnumInputs(key) {
     const animation = { params: { base_color: "#0000FF", chase_color: "#FF0000", tail: 10 } };
     const glyphs = [null, 9, 0, 8];
     return [0, 1, 6, 4, 3, 2, 6, 5].map((seg, step) =>
-      PREVIEW_RENDERERS.digit_chase(animation, (14 + step) * 18000 + 14000, glyphs, true)({digit: 3, seg})
+      PREVIEW_RENDERERS.digit_chase(animation, (14 + step) * 18000 + 14000, glyphs, true, 2)({digit: 3, seg, position: 32768})
     );
   })()`, context);
   for (const color of eightPreview) assert.notEqual(color.toLowerCase(), "#0000ff");
   const overlappingG = vm.runInContext(`PREVIEW_RENDERERS.digit_chase(
     { params: { base_color: "#0000FF", chase_color: "#FF0000", tail: 90 } },
-    20 * 18000 + 14000, [null, 9, 0, 8], true
-  )({ digit: 3, seg: 6 })`, context);
+    20 * 18000 + 14000, [null, 9, 0, 8], true, 2
+  )({ digit: 3, seg: 6, position: 32768 })`, context);
   assert(parseInt(overlappingG.slice(1, 3), 16) > 230);
 
   // Brightness is sent and displayed directly on the 1–100 scale.
@@ -324,14 +325,17 @@ function findEnumInputs(key) {
   assert.equal(element("notice").attrs.role, "alert");
   assert.equal(element("toast").dataset.tone, "error");
 
-  // Switching to Wipe shows speed and its default parameters.
+  // Switching animations preserves speed and loads the new default parameters.
   requests.length = 0;
   element("brightness").value = "50";
+  element("animationSpeedRange").value = "73";
+  await element("animationSpeedRange").oninput();
+  requests.length = 0;
   element("animationId").value = "wipe";
   await element("animationId").onchange();
   assert.equal(element("speedBlock").hidden, false);
-  assert.equal(element("animationSpeed").value, 50);
-  assert.equal(element("animationSpeedRange").value, 50);
+  assert.equal(element("animationSpeed").value, "73");
+  assert.equal(element("animationSpeedRange").value, "73");
   assert.equal(element("animationParams").children.length, 3);
   assert.deepEqual(requests, [{
     path: "/api/live",
@@ -341,7 +345,7 @@ function findEnumInputs(key) {
       brightness: 50,
       animation: {
         id: "wipe",
-        speed: 50,
+        speed: 73,
         params: { spread: 100, direction: 0, colors: animations[1].params[2].default }
       }
     }
@@ -486,6 +490,4 @@ function findEnumInputs(key) {
   assert.equal(element("openSavePreset").disabled, true);
   assert.equal(element("savePreset").disabled, true);
   assert.equal(element("import").disabled, true);
-
-  console.log("UI behavior checks passed");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});
