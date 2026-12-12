@@ -40,8 +40,8 @@ html, body {
 }
 
 ::selection {
-  background: #4d391e;
-  color: var(--text);
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 :focus-visible {
