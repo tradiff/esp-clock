@@ -2151,7 +2151,6 @@ if ($("animationId")) {
     const def = findAnimationDef($("animationId").value);
     if (!def) return;
     const defaults = defaultAnimationConfig(def);
-    speedControl?.setValue(defaults.speed);
     renderParamFields(def, defaults.params);
     return sendLiveNow({ strict: true });
   };

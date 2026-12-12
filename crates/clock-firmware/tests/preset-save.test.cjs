@@ -185,4 +185,14 @@ test("save updates the edited Preset while save as can create another", async ()
   assert(findElement(element("status"), node => node.textContent === "Ad-hoc"));
   assert(findElement(element("status"), node => node.textContent === String(brightness)));
   assert.equal(element("updatePreset").hidden, true);
+
+  vm.runInContext('animationCatalog.push({ id: "other", name: "Other", params: [] })', context);
+  element("animationSpeedRange").value = "73";
+  await element("animationSpeedRange").oninput();
+  requests.length = 0;
+  element("animationId").value = "other";
+  await element("animationId").onchange();
+  assert.equal(element("animationSpeed").value, "73");
+  assert.equal(element("animationSpeedRange").value, "73");
+  assert.deepEqual(requests[0].animation, { id: "other", speed: 73, params: {} });
 });
