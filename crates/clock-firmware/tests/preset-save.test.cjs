@@ -8,13 +8,19 @@ const vm = require("node:vm");
 test("save updates the edited Preset while save as can create another", async () => {
   const elements = new Map();
   function element(id = "") {
+    const find = node => node.id === id ? node : (node.children || []).map(find).find(Boolean);
+    for (const root of elements.values()) {
+      const found = find(root);
+      if (found) return found;
+    }
     if (!elements.has(id)) {
       elements.set(id, {
         id, value: "", textContent: "", min: "", max: "", disabled: false, hidden: false,
         dataset: {}, style: { setProperty() {} }, options: [], children: [],
         setAttribute() {}, append(...nodes) { this.children.push(...nodes); },
         replaceChildren() { this.children = []; this.options = []; },
-        add(option) { this.options.push(option); }
+        add(option) { this.options.push(option); },
+        focus() {}
       });
     }
     return elements.get(id);
@@ -36,9 +42,20 @@ test("save updates the edited Preset while save as can create another", async ()
   let liveGate = null;
   let liveStarted = null;
   const context = vm.createContext({
-    document: { getElementById: element, createElement: () => element(Symbol()), hidden: false },
+    document: {
+      getElementById: id => id === "clockSvg" ? null : element(id),
+      createElement: () => element(Symbol()),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      hidden: false
+    },
     Option: class { constructor(label, value) { this.label = label; this.value = value; } },
     setInterval() {},
+    setTimeout() {}, clearTimeout() {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    addEventListener() {},
     fetch: async (path, options) => {
       if (path === "/api/config" && configGate) await configGate;
       if (options.method === "POST") {
@@ -66,7 +83,9 @@ test("save updates the edited Preset while save as can create another", async ()
       }
       const data = path === "/api/status" ? status : path === "/api/animations"
         ? [{ id: "solid", name: "Solid", params: [{ key: "color", label: "Color", type: "color", default: "#FF0000" }] }]
-        : config;
+        : path === "/api/palettes" ? [{ id: "fire", name: "Fire", gradient: { stops: [
+          { position: 0, color: "#FF0000" }, { position: 50, color: "#FFFF00" }
+        ] } }] : config;
       return { ok: true, json: async () => JSON.parse(JSON.stringify(data)) };
     }
   });

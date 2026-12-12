@@ -5,9 +5,10 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 function preview() {
-  const document = { getElementById: () => null, querySelectorAll: () => [], addEventListener() {}, hidden: false };
+  const document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, hidden: false };
   const context = vm.createContext({
     document, setInterval() {}, setTimeout() {}, clearTimeout() {},
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     fetch: async () => { throw Error("offline"); }
   });
   for (const file of ["pixels.js", "app.js"]) {
@@ -19,7 +20,7 @@ function preview() {
 test("Orbit preview rotates the gradient in either direction and wraps", () => {
   const context = preview();
   assert.deepEqual(Array.from(vm.runInContext(`(() => {
-    const animation = {params:{direction:0,colors:{stops:[
+    const animation = {params:{direction:0,gradient:{stops:[
       {position:0,color:"#FF0000"},{position:25,color:"#00FF00"},
       {position:50,color:"#0000FF"},{position:75,color:"#FFFFFF"}]}}};
     const points = [{x:65535,y:32768},{x:32767,y:65535},{x:0,y:32768},{x:32768,y:0}];
@@ -59,8 +60,8 @@ test("Ripple preview changes colors across the display and over time", () => {
   const { context, svg } = clock();
   vm.runInContext(`
     config.strip.color_gamma_tenths = 10;
-    animationCatalog.push({id:"ripple",params:[{key:"colors",type:"gradient"}]});
-    lastStatus.animation = {id:"ripple",params:{colors:{stops:[
+    animationCatalog.push({id:"ripple",params:[{key:"gradient",type:"gradient"}]});
+    lastStatus.animation = {id:"ripple",params:{gradient:{stops:[
       {position:0,color:"#FF0000"},{position:50,color:"#0000FF"}
     ]}}};
   `, context);
@@ -108,18 +109,25 @@ class Element {
 
 test("startup preview stays unavailable until animation defaults are loaded", () => {
   const { context, svg } = clock();
-  context.paintClockPreview(0);
+  let scheduled = 0, cancelled = 0;
+  context.requestAnimationFrame = () => ++scheduled;
+  context.cancelAnimationFrame = () => { cancelled++; };
+  context.renderClockPreview();
   assert.ok(svg.children.some(pixel => pixel.attrs.class === "seg seg-on"));
   vm.runInContext('lastStatus.local_time = null; animationCatalog = []', context);
-  context.paintClockPreview(0);
+  context.renderClockPreview();
   assert.ok(svg.children.every(pixel => pixel.attrs.class === "seg"));
   assert.equal(svg.attrs["aria-label"], "Animation preview unavailable");
+  assert.equal(cancelled, 1);
+  assert.doesNotThrow(() => context.stepPreview(100));
+  assert.equal(scheduled, 1);
   vm.runInContext(`animationCatalog = [{id:"wipe",params:[
     {key:"direction",default:0},{key:"spread",default:0},
-    {key:"colors",type:"gradient",default:{stops:[{position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}
+    {key:"gradient",type:"gradient",default:{stops:[{position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}
   ]}]`, context);
-  context.paintClockPreview(0);
+  context.renderClockPreview();
   assert.ok(svg.children.some(pixel => pixel.attrs.class === "seg seg-on"));
+  assert.equal(scheduled, 2);
 });
 
 function clock() {
@@ -132,8 +140,8 @@ function clock() {
     config = {strip:fixture,startup_brightness:2};
     animationCatalog = [
       {id:"solid",params:[{key:"color",type:"color"}]},
-      {id:"wipe",params:[{key:"colors",type:"gradient"}]},
-      {id:"color_loop",params:[{key:"colors",type:"gradient"}]},
+      {id:"wipe",params:[{key:"gradient",type:"gradient"}]},
+      {id:"color_loop",params:[{key:"gradient",type:"gradient"}]},
       {id:"digit_chase",params:[]}
     ];
     lastStatus = {
@@ -147,10 +155,10 @@ function clock() {
 
 test("preview requires catalog metadata and valid gradient parameters", () => {
   const { context, svg } = clock();
-  vm.runInContext(`lastStatus.animation = {id:"color_loop",params:{colors:null}}`, context);
+  vm.runInContext(`lastStatus.animation = {id:"color_loop",params:{gradient:null}}`, context);
   context.paintClockPreview(0);
   assert.equal(svg.attrs["aria-label"], "Animation preview unavailable");
-  vm.runInContext(`lastStatus.animation.params.colors = {stops:[
+  vm.runInContext(`lastStatus.animation.params.gradient = {stops:[
     {position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}`, context);
   context.paintClockPreview(0);
   assert.ok(svg.children.some(pixel => pixel.attrs.class === "seg seg-on"));
@@ -290,7 +298,7 @@ test("top preview refreshes changed layouts and renders gradients and chase with
   assert.equal(svg.children.length, 128);
   assert.notEqual(svg.children[0], first);
   vm.runInContext(`lastStatus.animation = {id:"wipe",params:{spread:100,direction:0,
-    colors:{stops:[{position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}}`, context);
+    gradient:{stops:[{position:0,color:"#FF0000"},{position:50,color:"#0000FF"}]}}}`, context);
   context.paintClockPreview(0);
   const segment = () => svg.children.filter(p => p.attrs["data-digit"] === "1" && p.attrs["data-seg"] === "1");
   const horizontal = () => svg.children.filter(p => p.attrs["data-digit"] === "1" && p.attrs["data-seg"] === "0");

@@ -23,6 +23,7 @@ const CHASE_PATHS = {
 
 let config = null;
 let animationCatalog = [];
+let gradientPalettes = [];
 let renderedFormAnimId = null;
 const gradientControls = new Map();
 const colorListControls = new Map();
@@ -56,30 +57,8 @@ function brightnessText(level) {
   return Number.isInteger(level) && level >= 1 && level <= 100 ? String(level) : "—";
 }
 
-function setAttr(el, name, value) {
-  if (!el) return;
-  if (typeof el.setAttribute === "function") el.setAttribute(name, value);
-  else el[name] = value;
-}
-
 function setHidden(el, hidden) {
   if (el) el.hidden = hidden;
-}
-
-function appendTo(parent, ...nodes) {
-  if (!parent) return;
-  if (typeof parent.append === "function") {
-    parent.append(...nodes);
-  } else {
-    parent.children = parent.children || [];
-    for (const node of nodes) {
-      if (node !== null && node !== undefined) parent.children.push(node);
-    }
-    const text = nodes
-      .map(n => (typeof n === "string" ? n : n?.textContent || ""))
-      .join("");
-    if (text) parent.textContent = `${parent.textContent || ""}${text}`;
-  }
 }
 
 function makeEl(tag, className, text) {
@@ -93,16 +72,15 @@ function notice(text, tone = "ok") {
   const target = $("notice");
   if (target) {
     target.textContent = text;
-    setAttr(target, "role", tone === "error" ? "alert" : "status");
-    setAttr(target, "aria-live", tone === "error" ? "assertive" : "polite");
+    target.setAttribute("role", tone === "error" ? "alert" : "status");
+    target.setAttribute("aria-live", tone === "error" ? "assertive" : "polite");
   }
   const toast = $("toast");
   if (toast) {
-    if (toast.dataset) toast.dataset.tone = tone;
-    else setAttr(toast, "data-tone", tone);
+    toast.dataset.tone = tone;
     toast.hidden = !text;
     if (toastTimer) clearTimeout(toastTimer);
-    if (text && tone === "ok" && typeof setTimeout === "function") {
+    if (text && tone === "ok") {
       toastTimer = setTimeout(() => { toast.hidden = true; }, 4000);
     }
   }
@@ -186,7 +164,8 @@ function animationText(animation) {
   const values = def
     ? def.params.map(p => {
       const value = params[p.key];
-      if (p.type === "gradient") return value ? `${value.stops.length} colors` : null;
+      if (p.type === "gradient") return gradientPalettes.find(palette => palette.id === value?.palette)?.name ||
+        (validGradient(value) ? `${gradientStops(value).length} colors` : null);
       if (p.type === "color_list") return value ? `${value.length} colors` : null;
       return p.type === "enum" ? p.options.find(option => option.value === value)?.label ?? value : value;
     }).filter(v => v !== undefined).join(", ")
@@ -290,20 +269,29 @@ function blendNormalizedRgb(a, b, t) {
   return [(r * 255) / m, (g * 255) / m, (bl * 255) / m];
 }
 
-function validGradient(gradient) {
-  const stops = gradient?.stops;
+function validAnimationColor(color) {
+  return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) &&
+    Math.max(...hexToRgb(color)) === 255;
+}
+
+function gradientStops(gradient, palettes = gradientPalettes) {
+  if (!gradient || typeof gradient !== "object" || Object.keys(gradient).length !== 1) return undefined;
+  return gradient.palette !== undefined
+    ? palettes.find(palette => palette.id === gradient.palette)?.gradient.stops
+    : gradient.stops;
+}
+
+function validGradient(gradient, palettes = gradientPalettes) {
+  const stops = gradientStops(gradient, palettes);
   if (!Array.isArray(stops) || stops.length < 2 || stops.length > 7) return false;
   if (stops[0]?.position === 0 && stops.at(-1)?.position === 100) return false;
-  return stops.every((stop, i) => {
-    if (!stop || !Number.isInteger(stop.position) || stop.position < 0 || stop.position > 100 ||
-        (i && stops[i - 1].position >= stop.position) ||
-        typeof stop.color !== "string" || !/^#[0-9a-f]{6}$/i.test(stop.color)) return false;
-    return Math.max(...hexToRgb(stop.color)) === 255;
-  });
+  return stops.every((stop, i) => stop && Number.isInteger(stop.position) &&
+    stop.position >= 0 && stop.position <= 100 && (!i || stops[i - 1].position < stop.position) &&
+    validAnimationColor(stop.color));
 }
 
 function gradientRgb(gradient, position) {
-  const stops = gradient.stops;
+  const stops = gradientStops(gradient);
   const at = ((Math.floor(position) % 1536) + 1536) % 1536 * 100;
   let next = stops.findIndex(stop => stop.position * 1536 > at);
   if (next < 0) next = 0;
@@ -329,15 +317,24 @@ function animationSwatch(animation) {
   const def = findAnimationDef(animation?.id);
   const gradientKey = def?.params.find(param => param.type === "gradient")?.key;
   const gradient = animation?.params?.[gradientKey];
-  if (validGradient(gradient)) return gradientBackground(gradient.stops);
+  if (validGradient(gradient)) return gradientBackground(gradientStops(gradient));
   return firstColorParam(animation);
 }
 
 function paintGradientSummary(control) {
+  const palette = matchingGradientPalette(control.stops);
+  control.paletteName.textContent = palette?.name || "";
+  setHidden(control.paletteName, !palette);
   control.preview.style.background = gradientBackground(control.stops);
 }
 
 let gradientDraft = null;
+
+function matchingGradientPalette(stops) {
+  return gradientPalettes.find(palette => palette.gradient.stops.length === stops.length &&
+    palette.gradient.stops.every((stop, i) => stop.position === stops[i].position &&
+      stop.color.toUpperCase() === stops[i].color.toUpperCase()));
+}
 
 function openGradientDialog(control) {
   const stops = control.stops.map(stop => ({ ...stop }));
@@ -347,9 +344,30 @@ function openGradientDialog(control) {
     gradientDraft.selected.color = color;
     paintGradientEditor();
   };
+  const palettes = $("gradientPalettes");
+  palettes.replaceChildren();
+  for (const palette of gradientPalettes) {
+    const button = makeEl("button", "gradient-palette");
+    button.type = "button";
+    button.tabIndex = -1;
+    button.setAttribute("role", "option");
+    button.dataset.paletteId = palette.id;
+    const swatch = makeEl("span", "gradient-palette-swatch");
+    swatch.style.background = gradientBackground(palette.gradient.stops);
+    button.append(makeEl("span", "", palette.name), swatch, makeEl("span", "gradient-palette-check"));
+    button.onclick = () => {
+      gradientDraft.stops = palette.gradient.stops.map(stop => ({ ...stop }));
+      drawGradientStops();
+      selectGradientStop(gradientDraft.stops[0]);
+      palettes.hidePopover();
+      $("gradientPalette").focus({ preventScroll: true });
+    };
+    palettes.append(button);
+  }
   drawGradientStops();
   selectGradientStop(stops[0]);
   $("gradientDialog").showModal();
+  $("gradientTrack").children[0].focus({ preventScroll: true });
 }
 
 function selectGradientStop(stop) {
@@ -361,7 +379,15 @@ function selectGradientStop(stop) {
 function paintGradientEditor() {
   const { stops, selected } = gradientDraft;
   const ordered = [...stops].sort((a, b) => a.position - b.position);
-  $("gradientTrack").style.background = gradientBackground(ordered);
+  const palette = matchingGradientPalette(ordered);
+  const background = gradientBackground(ordered);
+  $("gradientPaletteName").textContent = palette?.name || "Custom";
+  $("gradientPalette").setAttribute("aria-label", `Palette: ${palette?.name || "Custom"}`);
+  $("gradientPaletteSwatch").style.background = background;
+  for (const button of $("gradientPalettes").children) {
+    button.setAttribute("aria-selected", String(button.dataset.paletteId === palette?.id));
+  }
+  $("gradientTrack").style.background = background;
   $("gradientSelectedSwatch").style.setProperty("--swatch", selected.color);
   $("gradientSelectedLabel").textContent = `Color ${ordered.indexOf(selected) + 1}`;
   $("gradientPosition").value = selected.position;
@@ -411,7 +437,7 @@ function drawGradientStops() {
       let position = event.key === "Home" ? 0 : event.key === "End" ? 100 : stop.position + direction * (event.shiftKey ? 10 : 1);
       while (position >= 0 && position <= 100 && !moveGradientStop(stop, position)) position += direction;
     };
-    appendTo(track, button);
+    track.append(button);
   }
 }
 
@@ -425,7 +451,7 @@ const PREVIEW_RENDERERS = {
     const basePosition = Math.floor(phase / 250) % 1536;
     const spread = Number(animation.params?.spread || 0);
     const dir = Number(animation.params?.direction || 0);
-    const gradient = animation.params?.colors;
+    const gradient = animation.params?.gradient;
     return item => {
       const axis = dir === 0 ? item.x : dir === 1 ? 65535 - item.x : dir === 2 ? 65535 - item.y : item.y;
       const offset = Math.floor((axis * spread * 1536) / (65535 * 100)) % 1536;
@@ -434,7 +460,7 @@ const PREVIEW_RENDERERS = {
     };
   },
   color_loop(animation, phase) {
-    const [r, g, b] = gradientRgb(animation.params?.colors, Math.floor(phase / 250) % 1536);
+    const [r, g, b] = gradientRgb(animation.params?.gradient, Math.floor(phase / 250) % 1536);
     const color = rgbToHex(r, g, b);
     return () => color;
   },
@@ -445,7 +471,7 @@ const PREVIEW_RENDERERS = {
       const x = (item.x - 32767.5) * 2.3;
       const y = item.y - 32767.5;
       const angle = ((Math.atan2(y, x) / (2 * Math.PI)) + 1) % 1;
-      return rgbToHex(...gradientRgb(animation.params?.colors, Math.floor(angle * 1536) + offset));
+      return rgbToHex(...gradientRgb(animation.params?.gradient, Math.floor(angle * 1536) + offset));
     };
   },
   ripple(animation, phase) {
@@ -455,7 +481,7 @@ const PREVIEW_RENDERERS = {
       const first = Math.hypot((x - .2) * 2, y - .25);
       const second = Math.hypot((x - .8) * 2, y - .75);
       const wave = Math.sin(first * 9 - time) * Math.cos(second * 7 - time * .7);
-      return rgbToHex(...gradientRgb(animation.params.colors, Math.floor((wave + 1) * .5 * 1535)));
+      return rgbToHex(...gradientRgb(animation.params.gradient, Math.floor((wave + 1) * .5 * 1535)));
     };
   },
   signal_bloom(animation, phase) {
@@ -523,19 +549,12 @@ const PREVIEW_RENDERERS = {
 };
 
 function wireRangeSlider({ range, number, valueText }) {
-  if (!range || !number) {
-    return { setValue() {}, setBounds() {} };
-  }
-  const markLive = el => {
-    if (el.dataset) el.dataset.liveControl = "1";
-    else setAttr(el, "data-live-control", "1");
-  };
-  markLive(range);
-  markLive(number);
+  if (!range || !number) return null;
+  range.dataset.liveControl = "1";
+  number.dataset.liveControl = "1";
 
   const updateAria = val => {
-    const text = typeof valueText === "function" ? valueText(val, range.min, range.max) : String(val);
-    setAttr(range, "aria-valuetext", text);
+    range.setAttribute("aria-valuetext", valueText(val, range.min, range.max));
   };
 
   range.oninput = () => {
@@ -560,24 +579,15 @@ function wireRangeSlider({ range, number, valueText }) {
   };
 
   return {
-    range,
-    number,
     setValue(val) {
       number.value = val;
       range.value = val;
       updateAria(val);
-    },
-    setBounds(min, max) {
-      range.min = min;
-      range.max = max;
-      number.min = min;
-      number.max = max;
-      updateAria(number.value);
     }
   };
 }
 
-function buildRangeField({ rangeId, numberId, label, min, max, value, paramKey }) {
+function buildRangeField({ rangeId, numberId, label, min, max, value }) {
   const row = makeEl("div", "param-row");
   const mainLabel = makeEl("label", "", `${label} (${min}–${max})`);
   mainLabel.htmlFor = rangeId;
@@ -590,10 +600,6 @@ function buildRangeField({ rangeId, numberId, label, min, max, value, paramKey }
   range.min = String(min);
   range.max = String(max);
   range.value = String(value);
-  if (paramKey) {
-    if (range.dataset) range.dataset.paramRange = paramKey;
-    else setAttr(range, "data-param-range", paramKey);
-  }
 
   const numLabel = makeEl("label", "sr-only", `${label} value`);
   numLabel.htmlFor = numberId;
@@ -605,10 +611,6 @@ function buildRangeField({ rangeId, numberId, label, min, max, value, paramKey }
   number.max = String(max);
   number.inputMode = "numeric";
   number.value = String(value);
-  if (paramKey) {
-    if (number.dataset) number.dataset.paramKey = paramKey;
-    else setAttr(number, "data-param-key", paramKey);
-  }
 
   wireRangeSlider({
     range,
@@ -616,8 +618,8 @@ function buildRangeField({ rangeId, numberId, label, min, max, value, paramKey }
     valueText: (val, lo, hi) => `${val} (${lo}–${hi})`
   });
 
-  appendTo(sliderRow, range, numLabel, number);
-  appendTo(row, mainLabel, sliderRow);
+  sliderRow.append(range, numLabel, number);
+  row.append(mainLabel, sliderRow);
   return row;
 }
 
@@ -627,19 +629,6 @@ const enumControls = new Map();
 
 function paramInputId(key) {
   return `param_${key}`;
-}
-
-function getParamInput(key) {
-  const box = $("animationParams");
-  for (const row of box?.children || []) {
-    for (const child of row?.children || []) {
-      if (child?.dataset?.paramKey === key) return child;
-      for (const nested of child?.children || []) {
-        if (nested?.dataset?.paramKey === key) return nested;
-      }
-    }
-  }
-  return $(paramInputId(key));
 }
 
 function renderAnimationOptions() {
@@ -686,20 +675,20 @@ function renderParamFields(def, values) {
           input.type = "button";
           input.value = color;
           input.dataset.liveControl = "1";
-          setAttr(input, "aria-label", `Change ${p.label} ${index + 1}`);
+          input.setAttribute("aria-label", `Change ${p.label} ${index + 1}`);
           const dot = makeEl("span", "swatch-chip");
           dot.style.setProperty("--swatch", color);
           const value = makeEl("span", "mono-input", color);
-          appendTo(input, dot, value);
+          input.append(dot, value);
           input.onclick = () => openColorDialog(input, dot, value, `${p.label} ${index + 1}`);
           control.inputs.push(input);
-          appendTo(row, input);
+          row.append(input);
           for (const [label, target] of [["Up", index - 1], ["Down", index + 1], ["Remove", -1]]) {
             const button = makeEl("button", "btn-ghost", label);
             button.type = "button";
             button.dataset.liveControl = "1";
             button.disabled = target < 0 && label !== "Remove" || target >= colors.length || label === "Remove" && colors.length <= p.min;
-            setAttr(button, "aria-label", `${label} ${p.label} ${index + 1}`);
+            button.setAttribute("aria-label", `${label} ${p.label} ${index + 1}`);
             button.onclick = () => {
               const updated = control.inputs.map(item => item.value);
               if (label === "Remove") updated.splice(index, 1);
@@ -708,9 +697,9 @@ function renderParamFields(def, values) {
               control.inputs[Math.min(label === "Remove" ? index : target, control.inputs.length - 1)].focus();
               sendLiveNow({ strict: true });
             };
-            appendTo(row, button);
+            row.append(button);
           }
-          appendTo(rows, row);
+          rows.append(row);
         });
         add.disabled = colors.length >= p.max;
       };
@@ -721,13 +710,14 @@ function renderParamFields(def, values) {
         control.inputs.at(-1).focus();
         sendLiveNow({ strict: true });
       };
-      appendTo(field, makeEl("legend", "", p.label), rows, add);
+      field.append(makeEl("legend", "", p.label), rows, add);
       draw(rawVal);
-      appendTo(container, field);
+      container.append(field);
       continue;
     }
 
     if (p.type === "gradient") {
+      if (!validGradient(rawVal)) continue;
       const row = makeEl("div", "param-row");
       const label = makeEl("label", "", p.label);
       label.htmlFor = inputId;
@@ -735,14 +725,17 @@ function renderParamFields(def, values) {
       button.type = "button";
       button.id = inputId;
       button.dataset.liveControl = "1";
+      const paletteName = makeEl("span", "gradient-name");
+      paletteName.id = `${inputId}_name`;
+      button.setAttribute("aria-describedby", paletteName.id);
       const preview = makeEl("span", "gradient-summary");
-      appendTo(button, preview, makeEl("span", "color-trigger-action", "Edit"));
-      const control = { stops: rawVal.stops.map(stop => ({ ...stop })), preview };
+      button.append(paletteName, preview, makeEl("span", "color-trigger-action", "Edit"));
+      const control = { stops: gradientStops(rawVal).map(stop => ({ ...stop })), paletteName, preview };
       gradientControls.set(p.key, control);
       paintGradientSummary(control);
       button.onclick = () => openGradientDialog(control);
-      appendTo(row, label, button);
-      appendTo(container, row);
+      row.append(label, button);
+      container.append(row);
       continue;
     }
 
@@ -761,26 +754,24 @@ function renderParamFields(def, values) {
         input.dataset.liveControl = "1";
         input.onchange = () => sendLiveNow({ strict: true });
         inputs.push(input);
-        appendTo(label, input, makeEl("span", "", option.label));
-        appendTo(options, label);
+        label.append(input, makeEl("span", "", option.label));
+        options.append(label);
       }
       enumControls.set(p.key, inputs);
-      appendTo(field, legend, options);
-      appendTo(container, field);
+      field.append(legend, options);
+      container.append(field);
       continue;
     }
 
     if (p.type === "integer") {
-      appendTo(
-        container,
+      container.append(
         buildRangeField({
           rangeId: `${inputId}_range`,
           numberId: inputId,
           label: p.label,
           min: p.min,
           max: p.max,
-          value: rawVal,
-          paramKey: p.key
+          value: rawVal
         })
       );
       continue;
@@ -794,15 +785,14 @@ function renderParamFields(def, values) {
     input.type = "button";
     input.id = inputId;
     input.value = String(rawVal);
-    input.dataset.paramKey = p.key;
     input.dataset.liveControl = "1";
     const dot = makeEl("span", "swatch-chip");
-    if (dot.style) dot.style.setProperty("--swatch", String(rawVal));
+    dot.style.setProperty("--swatch", String(rawVal));
     const value = makeEl("span", "mono-input", String(rawVal));
-    appendTo(input, dot, value, makeEl("span", "color-trigger-action", "Change"));
+    input.append(dot, value, makeEl("span", "color-trigger-action", "Change"));
     input.onclick = () => openColorDialog(input, dot, value, p.label);
-    appendTo(row, label, input);
-    appendTo(container, row);
+    row.append(label, input);
+    container.append(row);
   }
 }
 
@@ -871,11 +861,12 @@ function currentLivePayload({ strict = false } = {}) {
     }
     if (p.type === "gradient") {
       const controls = gradientControls.get(p.key);
-      if (!controls || controls.stops.length < 2 || controls.stops.length > 7) {
-        if (strict) throw Error(`${p.label} needs 2 to 7 colors`);
+      if (!controls || !validGradient({ stops: controls.stops })) {
+        if (strict) throw Error(`${p.label} needs a valid gradient`);
         return null;
       }
-      params[p.key] = { stops: controls.stops.map(stop => ({ ...stop })) };
+      const palette = matchingGradientPalette(controls.stops);
+      params[p.key] = palette ? { palette: palette.id } : { stops: controls.stops.map(stop => ({ ...stop })) };
       continue;
     }
     if (p.type === "enum") {
@@ -888,7 +879,7 @@ function currentLivePayload({ strict = false } = {}) {
       params[p.key] = value;
       continue;
     }
-    const input = getParamInput(p.key);
+    const input = $(paramInputId(p.key));
     if (!input) {
       if (strict) throw Error(`Missing input for ${p.label}`);
       return null;
@@ -983,14 +974,10 @@ function sendLiveNow({ strict = false } = {}) {
 function scheduleLiveSend(delayMs = 90) {
   renderClockPreview();
   if (liveDebounceTimer) clearTimeout(liveDebounceTimer);
-  if (delayMs <= 0 || typeof setTimeout !== "function") {
-    return sendLiveNow({ strict: false });
-  }
   liveDebounceTimer = setTimeout(() => {
     liveDebounceTimer = null;
     sendLiveNow({ strict: false });
   }, delayMs);
-  return Promise.resolve();
 }
 
 function formatMinute(totalMinutes) {
@@ -1045,10 +1032,10 @@ function replaceOptions(select, options, initial) {
 
 function setActiveTab(name) {
   activeTab = name;
-  setHidden(document.querySelector?.(".console-hero"), name === "mapping" || Boolean(lastStatus?.mapping_test?.paused));
-  for (const tab of document.querySelectorAll?.(".tab") || []) {
+  setHidden(document.querySelector(".console-hero"), name === "mapping" || Boolean(lastStatus?.mapping_test?.paused));
+  for (const tab of document.querySelectorAll(".tab")) {
     const selected = tab.dataset?.tab === name;
-    setAttr(tab, "aria-selected", selected ? "true" : "false");
+    tab.setAttribute("aria-selected", selected ? "true" : "false");
   }
   const panels = { control: "panelControl", schedule: "panelSchedule", mapping: "panelMapping", system: "panelSystem" };
   for (const [key, id] of Object.entries(panels)) {
@@ -1061,7 +1048,7 @@ function setActiveTab(name) {
 
 function buildClockSvg() {
   const svg = $("clockSvg");
-  if (!svg || typeof document.createElementNS !== "function") return;
+  if (!svg) return;
   const key = JSON.stringify(config?.strip ?? null);
   if (key === previewStripKey) return;
   previewStripKey = key;
@@ -1103,9 +1090,9 @@ function paintClockPreview(phase) {
     param.type === "color_list" && (!Array.isArray(ps.animation.params?.[param.key]) ||
       ps.animation.params[param.key].length < param.min || ps.animation.params[param.key].length > param.max ||
       ps.animation.params[param.key].some(color => typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color) || Math.max(...hexToRgb(color)) !== 255)))) {
-    for (const seg of svg.querySelectorAll?.("[data-digit], [data-colon]") || []) {
+    for (const seg of svg.querySelectorAll("[data-digit], [data-colon]")) {
       seg.setAttribute("class", "seg");
-      if (seg.style) seg.style.fill = "";
+      seg.style.fill = "";
     }
     svg.setAttribute("aria-label", "Animation preview unavailable");
     return;
@@ -1116,10 +1103,8 @@ function paintClockPreview(phase) {
   const visualOpacity = configured ? (0.16 + 0.84 * Math.sqrt(ratio)).toFixed(2) : "0";
   const fallbackColor = firstColorParam(animation) || "#F0A448";
   const gamma = config?.strip?.color_gamma_tenths ?? 28;
-  if (svg.style) {
-    svg.style.setProperty("--seg-color", gammaCorrectColor(fallbackColor, gamma));
-    svg.style.setProperty("--seg-opacity", visualOpacity);
-  }
+  svg.style.setProperty("--seg-color", gammaCorrectColor(fallbackColor, gamma));
+  svg.style.setProperty("--seg-opacity", visualOpacity);
 
   let digitMasks = [0x40, 0x40, 0x40, 0x40];
   let glyphs = ["hyphen", "hyphen", "hyphen", "hyphen"];
@@ -1153,47 +1138,41 @@ function paintClockPreview(phase) {
   const rawColorFor = factory ? factory(animation, phase, glyphs, colonOn, previewColonSteps) : () => fallbackColor;
   const colorFor = item => gammaCorrectColor(rawColorFor(item), gamma);
 
-  if (typeof svg.querySelectorAll === "function") {
-    for (const seg of svg.querySelectorAll("[data-digit]")) {
-      const d = Number(seg.getAttribute("data-digit"));
-      const s = Number(seg.getAttribute("data-seg"));
-      const on = (digitMasks[d] & (1 << s)) !== 0;
-      seg.setAttribute("class", on ? "seg seg-on" : "seg");
-      if (seg.style) {
-        if (on) {
-          seg.style.fill = colorFor({
-            digit: d,
-            seg: s,
-            position: Number(seg.getAttribute("data-position")),
-            x: Number(seg.getAttribute("data-gx") || 0),
-            y: Number(seg.getAttribute("data-gy") || 0)
-          });
-        } else {
-          seg.style.fill = "";
-        }
-      }
-    }
-    for (const col of svg.querySelectorAll("[data-colon]")) {
-      const dotIdx = Number(col.getAttribute("data-colon") || 0);
-      col.setAttribute("class", !colonOn ? "seg" : fault ? "seg seg-fault" : "seg seg-on");
-      if (col.style) {
-        if (!colonOn || fault) {
-          col.style.fill = "";
-        } else {
-          col.style.fill = colorFor({
-            colonDot: dotIdx,
-            x: Number(col.getAttribute("data-gx") || 0),
-            y: Number(col.getAttribute("data-gy") || 0)
-          });
-        }
-      }
+  for (const seg of svg.querySelectorAll("[data-digit]")) {
+    const d = Number(seg.getAttribute("data-digit"));
+    const s = Number(seg.getAttribute("data-seg"));
+    const on = (digitMasks[d] & (1 << s)) !== 0;
+    seg.setAttribute("class", on ? "seg seg-on" : "seg");
+    if (on) {
+      seg.style.fill = colorFor({
+        digit: d,
+        seg: s,
+        position: Number(seg.getAttribute("data-position")),
+        x: Number(seg.getAttribute("data-gx") || 0),
+        y: Number(seg.getAttribute("data-gy") || 0)
+      });
+    } else {
+      seg.style.fill = "";
     }
   }
-  setAttr(svg, "aria-label", ariaLabel);
+  for (const col of svg.querySelectorAll("[data-colon]")) {
+    const dotIdx = Number(col.getAttribute("data-colon") || 0);
+    col.setAttribute("class", !colonOn ? "seg" : fault ? "seg seg-fault" : "seg seg-on");
+    if (!colonOn || fault) {
+      col.style.fill = "";
+    } else {
+      col.style.fill = colorFor({
+        colonDot: dotIdx,
+        x: Number(col.getAttribute("data-gx") || 0),
+        y: Number(col.getAttribute("data-gy") || 0)
+      });
+    }
+  }
+  svg.setAttribute("aria-label", ariaLabel);
 }
 
 function stopPreviewLoop() {
-  if (previewRaf !== null && typeof cancelAnimationFrame === "function") {
+  if (previewRaf !== null) {
     cancelAnimationFrame(previewRaf);
   }
   previewRaf = null;
@@ -1203,7 +1182,7 @@ function stopPreviewLoop() {
 function stepPreview(ts) {
   previewRaf = null;
   const ps = previewState();
-  if (!ps || !ps.configured || document.hidden) {
+  if (!ps || !ps.animation || !ps.configured || document.hidden) {
     previewLastTs = null;
     return;
   }
@@ -1219,33 +1198,28 @@ function stepPreview(ts) {
     previewLastTs = ts;
   }
   paintClockPreview(previewPhase);
-  if (typeof requestAnimationFrame === "function") {
-    previewRaf = requestAnimationFrame(stepPreview);
-  }
+  previewRaf = requestAnimationFrame(stepPreview);
 }
 
 function renderClockPreview() {
   buildClockSvg();
   const ps = previewState();
   if (!ps) return;
-  if (previewAnimId !== ps.animation.id) {
+  if (ps.animation && previewAnimId !== ps.animation.id) {
     previewAnimId = ps.animation.id;
     previewPhase = 0;
     previewLastTs = null;
   }
   paintClockPreview(previewPhase);
-  if (ps.configured && !document.hidden && typeof requestAnimationFrame === "function") {
+  if (ps.animation && ps.configured && !document.hidden) {
     if (previewRaf === null) previewRaf = requestAnimationFrame(stepPreview);
   } else {
     stopPreviewLoop();
   }
 }
 
-function makePill(text, tone = "neutral", dot = false) {
-  const pill = makeEl("span", `pill pill-${tone}`);
-  if (dot) appendTo(pill, makeEl("span", "pill-dot"));
-  appendTo(pill, document.createTextNode ? document.createTextNode(text) : text);
-  return pill;
+function makePill(text, tone = "neutral") {
+  return makeEl("span", `pill pill-${tone}`, text);
 }
 
 function addMetric(parent, label, valueText, { swatch = null, multi = false, sub = null } = {}) {
@@ -1254,19 +1228,19 @@ function addMetric(parent, label, valueText, { swatch = null, multi = false, sub
   const dd = makeEl("dd");
   if (swatch || multi) {
     const chip = makeEl("span", multi ? "dot swatch-multi" : "dot");
-    if (swatch && chip.style) chip.style.setProperty("--swatch", swatch);
-    appendTo(dd, chip);
+    if (swatch) chip.style.setProperty("--swatch", swatch);
+    dd.append(chip);
   }
-  appendTo(dd, makeEl("span", "", valueText));
-  if (sub) appendTo(dd, makeEl("span", "metric-sub", sub));
-  appendTo(wrap, dt, dd);
-  appendTo(parent, wrap);
+  dd.append(makeEl("span", "", valueText));
+  if (sub) dd.append(makeEl("span", "metric-sub", sub));
+  wrap.append(dt, dd);
+  parent.append(wrap);
 }
 
 function addDetail(parent, label, valueText) {
   const wrap = makeEl("div");
-  appendTo(wrap, makeEl("dt", "", label), makeEl("dd", "", valueText));
-  appendTo(parent, wrap);
+  wrap.append(makeEl("dt", "", label), makeEl("dd", "", valueText));
+  parent.append(wrap);
 }
 
 function renderBanners(status) {
@@ -1276,9 +1250,9 @@ function renderBanners(status) {
 
   const addBanner = (tag, text, danger = false) => {
     const el = makeEl("div", danger ? "banner banner-danger" : "banner");
-    setAttr(el, "role", danger ? "alert" : "status");
-    appendTo(el, makeEl("span", "banner-tag", tag), makeEl("span", "", text));
-    appendTo(box, el);
+    el.setAttribute("role", danger ? "alert" : "status");
+    el.append(makeEl("span", "banner-tag", tag), makeEl("span", "", text));
+    box.append(el);
     return el;
   };
 
@@ -1301,7 +1275,7 @@ function renderBanners(status) {
     exit.type = "button";
     exit.disabled = typeof exitMappingMode !== "function" || mappingBusy || Boolean(offlineError);
     exit.onclick = () => mappingAction(exitMappingMode);
-    appendTo(banner, exit);
+    banner.append(exit);
   }
   if (status.display?.configured === false) {
     addBanner(
@@ -1338,7 +1312,7 @@ function renderBanners(status) {
 }
 
 function renderStatus(status) {
-  setHidden(document.querySelector?.(".console-hero"), activeTab === "mapping" || Boolean(status.mapping_test?.paused));
+  setHidden(document.querySelector(".console-hero"), activeTab === "mapping" || Boolean(status.mapping_test?.paused));
   const out = $("status");
   if (out) {
     out.replaceChildren();
@@ -1403,7 +1377,7 @@ function renderStatus(status) {
   if (bootPill) {
     const health = status.firmware?.boot_health || "unknown";
     bootPill.textContent = `Boot: ${health}`;
-    bootPill.className = health === "healthy" ? "pill pill-ok" : "pill pill-warn";
+    bootPill.className = health === "passed" ? "pill pill-ok" : "pill pill-warn";
   }
 
   if ($("otaVersion")) {
@@ -1460,9 +1434,6 @@ function presetReferences(name) {
 
 function confirmModal({ title, message, extra = "", okLabel = "Confirm", danger = true }) {
   const dialog = $("confirmDialog");
-  if (!dialog || typeof dialog.showModal !== "function") {
-    return Promise.resolve(true);
-  }
   $("confirmTitle").textContent = title;
   $("confirmMessage").textContent = message;
   const extraEl = $("confirmExtra");
@@ -1481,8 +1452,9 @@ function confirmModal({ title, message, extra = "", okLabel = "Confirm", danger 
     $("confirmCancel").onclick = () => {
       dialog.close("cancel");
     };
-    dialog.onclose = () => finish(dialog.returnValue === "confirm" || dialog.returnValue === "");
+    dialog.onclose = () => finish(dialog.returnValue === "confirm");
     okBtn.value = "confirm";
+    dialog.returnValue = "";
     dialog.showModal();
   });
 }
@@ -1493,7 +1465,7 @@ function startScheduleEdit(rule) {
   if ($("rulePreset")) $("rulePreset").value = rule.preset;
   if ($("putRule")) $("putRule").textContent = "Save rule";
   setHidden($("cancelRuleEdit"), false);
-  if ($("ruleTime") && typeof $("ruleTime").focus === "function") $("ruleTime").focus();
+  $("ruleTime").focus();
 }
 
 function cancelScheduleEdit() {
@@ -1508,11 +1480,9 @@ function openRenameDialog(oldName) {
   $("oldName").value = oldName;
   $("newName").value = oldName;
   if ($("renameSubtitle")) $("renameSubtitle").textContent = `Renaming "${oldName}" updates all Schedule and default references.`;
-  if (dialog && typeof dialog.showModal === "function") {
-    dialog.showModal();
-    $("newName").focus();
-    $("newName").select();
-  }
+  dialog.showModal();
+  $("newName").focus();
+  $("newName").select();
 }
 
 function presetMatchesName(name) {
@@ -1544,7 +1514,7 @@ function openInlineSavePreset() {
   updateSavePresetButtonLabel();
   setHidden($("saveInlineForm"), false);
   setHidden($("presetActions"), true);
-  if ($("saveName") && typeof $("saveName").focus === "function") $("saveName").focus();
+  $("saveName").focus();
 }
 
 function closeInlineSavePreset() {
@@ -1603,7 +1573,7 @@ async function saveCurrentToPreset(name, trigger = null, update = false) {
 function makeSwatchChip(animation) {
   const col = animationSwatch(animation);
   const chip = makeEl("span", col ? "swatch-chip" : "swatch-chip swatch-multi");
-  if (col && chip.style) chip.style.setProperty("--swatch", col);
+  if (col) chip.style.setProperty("--swatch", col);
   return chip;
 }
 
@@ -1619,8 +1589,8 @@ function renderConfig(status) {
     }
     if ($("presetCount")) $("presetCount").textContent = "0 saved";
     if ($("tabScheduleCount")) $("tabScheduleCount").textContent = "0";
-    if (list) appendTo(list, makeEl("div", "empty-state", "No valid configuration loaded. Import a calibrated configuration in the System tab first."));
-    if (schedule) appendTo(schedule, makeEl("div", "empty-state", "No valid configuration loaded."));
+    if (list) list.append(makeEl("div", "empty-state", "No valid configuration loaded. Import a calibrated configuration in the System tab first."));
+    if (schedule) schedule.append(makeEl("div", "empty-state", "No valid configuration loaded."));
     return;
   }
 
@@ -1634,7 +1604,7 @@ function renderConfig(status) {
 
   if (list) {
     if (!config.presets.length) {
-      appendTo(list, makeEl("div", "empty-state", "No Presets yet. Adjust Live control and click Save new Preset."));
+      list.append(makeEl("div", "empty-state", "No Presets yet. Adjust Live control and click Save new Preset."));
     } else {
       for (const preset of config.presets) {
         const isActive = status.active_preset && status.active_preset.toLowerCase() === preset.name.toLowerCase();
@@ -1647,13 +1617,13 @@ function renderConfig(status) {
 
         const info = makeEl("div", "item-info");
         const title = makeEl("div", "item-title");
-        appendTo(title, makeEl("span", "", preset.name));
-        if (isActive) appendTo(title, makePill("Active", "ok"));
-        if (isDefault) appendTo(title, makePill("Default", "neutral"));
+        title.append(makeEl("span", "", preset.name));
+        if (isActive) title.append(makePill("Active", "ok"));
+        if (isDefault) title.append(makePill("Default", "neutral"));
 
         const meta = makeEl("div", "item-meta", `${animationText(preset.animation)} · Brightness ${brightnessText(preset.brightness)}`);
-        appendTo(info, title, meta);
-        appendTo(main, chip, info);
+        info.append(title, meta);
+        main.append(chip, info);
 
         const actions = makeEl("div", "item-actions");
         const useBtn = makeEl("button", isActive ? "btn-ghost btn-sm" : "btn-secondary btn-sm", isActive ? "Active" : "Activate");
@@ -1677,7 +1647,7 @@ function renderConfig(status) {
         delBtn.type = "button";
         delBtn.disabled = locked || refs.length > 0;
         if (refs.length > 0) {
-          setAttr(delBtn, "title", `In use by: ${refs.join(", ")}`);
+          delBtn.setAttribute("title", `In use by: ${refs.join(", ")}`);
         }
         delBtn.onclick = async () => {
           const ok = await confirmModal({
@@ -1693,9 +1663,9 @@ function renderConfig(status) {
           );
         };
 
-        appendTo(actions, useBtn, renameBtn, delBtn);
-        appendTo(row, main, actions);
-        appendTo(list, row);
+        actions.append(useBtn, renameBtn, delBtn);
+        row.append(main, actions);
+        list.append(row);
       }
     }
   }
@@ -1703,23 +1673,23 @@ function renderConfig(status) {
   if (schedule) {
     const sorted = [...config.schedule].sort((a, b) => a.start_minute - b.start_minute);
     if (!sorted.length) {
-      appendTo(schedule, makeEl("div", "empty-state", "No Schedule rules defined. The Device uses the default Preset or manual Live control."));
+      schedule.append(makeEl("div", "empty-state", "No Schedule rules defined. The Device uses the default Preset or manual Live control."));
     } else {
       for (const rule of sorted) {
         const time = formatMinute(rule.start_minute);
         const matched = config.presets.find(p => p.name.toLowerCase() === rule.preset.toLowerCase());
         const row = makeEl("div", "item-row");
         const main = makeEl("div", "item-main");
-        appendTo(main, makeEl("span", "time-badge", time));
+        main.append(makeEl("span", "time-badge", time));
         if (matched?.animation) {
-          appendTo(main, makeSwatchChip(matched.animation));
+          main.append(makeSwatchChip(matched.animation));
         }
         const info = makeEl("div", "item-info");
-        appendTo(info, makeEl("div", "item-title", rule.preset));
+        info.append(makeEl("div", "item-title", rule.preset));
         if (matched) {
-          appendTo(info, makeEl("div", "item-meta", `Brightness ${brightnessText(matched.brightness)} · ${animationText(matched.animation)}`));
+          info.append(makeEl("div", "item-meta", `Brightness ${brightnessText(matched.brightness)} · ${animationText(matched.animation)}`));
         }
-        appendTo(main, info);
+        main.append(info);
 
         const actions = makeEl("div", "item-actions");
         const editBtn = makeEl("button", "btn-ghost btn-sm", "Edit");
@@ -1745,9 +1715,9 @@ function renderConfig(status) {
           if (deleted && editingRuleMinute === rule.start_minute) cancelScheduleEdit();
         };
 
-        appendTo(actions, editBtn, delBtn);
-        appendTo(row, main, actions);
-        appendTo(schedule, row);
+        actions.append(editBtn, delBtn);
+        row.append(main, actions);
+        schedule.append(row);
       }
     }
   }
@@ -1755,13 +1725,52 @@ function renderConfig(status) {
 
 async function ensureCatalog() {
   if (animationCatalog.length) return;
-  try {
-    const loaded = await api("/api/animations");
-    if (Array.isArray(loaded) && loaded.length) {
-      animationCatalog = loaded;
-      renderAnimationOptions();
-    }
-  } catch (_) {}
+  const [loaded, palettes] = await Promise.all([api("/api/animations"), api("/api/palettes")]);
+  const keyPattern = /^[a-z][a-z0-9_]*$/;
+  const validPalettes = Array.isArray(palettes) && palettes.length &&
+    palettes.every(palette => palette && typeof palette.id === "string" && keyPattern.test(palette.id) &&
+      typeof palette.name === "string" && palette.name.trim() &&
+      palette.gradient?.stops && validGradient(palette.gradient)) &&
+    new Set(palettes.map(palette => palette.id)).size === palettes.length;
+  const validAnimations = validPalettes && Array.isArray(loaded) && loaded.length &&
+    loaded.every(animation => animation && typeof animation.id === "string" && keyPattern.test(animation.id) &&
+      typeof animation.name === "string" && animation.name.trim() &&
+      Array.isArray(animation.params) && animation.params.length <= 8 &&
+      animation.params.every(param => {
+        if (!param || typeof param.key !== "string" || !keyPattern.test(param.key) ||
+            typeof param.label !== "string" || !param.label.trim()) return false;
+        switch (param.type) {
+          case "color":
+            return validAnimationColor(param.default);
+          case "gradient":
+            return validGradient(param.default, palettes);
+          case "color_list":
+            return Number.isInteger(param.min) && Number.isInteger(param.max) &&
+              param.min >= 1 && param.min <= param.max && param.max <= 7 &&
+              Array.isArray(param.default) && param.default.length >= param.min &&
+              param.default.length <= param.max && param.default.every(validAnimationColor);
+          case "integer":
+            return Number.isInteger(param.min) && Number.isInteger(param.max) &&
+              param.min >= -2147483648 && param.min <= param.max && param.max <= 2147483647 &&
+              Number.isInteger(param.default) && param.default >= param.min && param.default <= param.max;
+          case "enum":
+            return Array.isArray(param.options) && param.options.length > 0 &&
+              param.options.every(option => option && Number.isInteger(option.value) &&
+                option.value >= -2147483648 && option.value <= 2147483647 &&
+                typeof option.label === "string" && option.label.trim()) &&
+              new Set(param.options.map(option => option.value)).size === param.options.length &&
+              param.options.some(option => option.value === param.default);
+          default:
+            return false;
+        }
+      }) && new Set(animation.params.map(param => param.key)).size === animation.params.length) &&
+    new Set(loaded.map(animation => animation.id)).size === loaded.length;
+  if (!validAnimations) {
+    throw Error("Invalid animation or palette catalog");
+  }
+  gradientPalettes = palettes;
+  animationCatalog = loaded;
+  renderAnimationOptions();
 }
 
 function isEditingLiveInput() {
@@ -1769,7 +1778,7 @@ function isEditingLiveInput() {
   if ($("gradientDialog")?.open) return true;
   const el = document.activeElement;
   if (!el) return false;
-  return el.id === "animationId" || Boolean(el.dataset?.liveControl || el.dataset?.paramKey);
+  return el.id === "animationId" || Boolean(el.dataset?.liveControl);
 }
 
 async function refresh(forceConfig = false) {
@@ -1853,7 +1862,7 @@ function submitRename() {
       old: $("oldName").value,
       new: $("newName").value
     });
-    if ($("renameDialog") && typeof $("renameDialog").close === "function") $("renameDialog").close();
+    $("renameDialog").close();
   }, { trigger: $("rename"), successText: "Preset renamed" });
 }
 
@@ -2003,11 +2012,6 @@ function uploadFirmware() {
     notice("Refusing to upload a recovery/bootloader image over OTA", "error");
     return;
   }
-  const dialog = $("confirmDialog");
-  if (!dialog || typeof dialog.showModal !== "function") {
-    startFirmwareUpload(file);
-    return;
-  }
   const sizeKb = file.size ? `${Math.round(file.size / 1024)} KiB` : "unknown size";
   return confirmModal({
     title: "Upload firmware image?",
@@ -2040,11 +2044,11 @@ async function rebootDevice() {
 // Wire events
 buildClockSvg();
 
-for (const tab of document.querySelectorAll?.(".tab") || []) {
+for (const tab of document.querySelectorAll(".tab")) {
   tab.onclick = () => setActiveTab(tab.dataset.tab);
 }
 if ($("toastClose")) $("toastClose").onclick = () => setHidden($("toast"), true);
-if ($("renameCancel")) $("renameCancel").onclick = () => $("renameDialog")?.close?.();
+if ($("renameCancel")) $("renameCancel").onclick = () => $("renameDialog").close();
 if ($("savePresetCancel")) $("savePresetCancel").onclick = () => closeInlineSavePreset();
 
 for (const id of ["colorHue", "colorSaturation"]) {
@@ -2069,6 +2073,53 @@ if ($("colorForm")) $("colorForm").onsubmit = e => {
   return sendLiveNow({ strict: true });
 };
 
+if ($("gradientPalette")) $("gradientPalette").onkeydown = event => {
+  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  event.preventDefault();
+  $("gradientPalettes").showPopover();
+};
+if ($("gradientPalettes")) {
+  const palettes = $("gradientPalettes");
+  palettes.onbeforetoggle = event => {
+    if (event.newState !== "open") return;
+    const box = $("gradientPalette").getBoundingClientRect();
+    const viewport = document.documentElement;
+    const width = Math.min(Math.max(box.width, 300), viewport.clientWidth - 28);
+    Object.assign(palettes.style, {
+      width: `${width}px`,
+      left: `${Math.max(14, box.right - width)}px`,
+      top: `${box.bottom + 6}px`,
+      maxHeight: `${Math.max(0, Math.min(288, viewport.clientHeight - box.bottom - 20))}px`
+    });
+  };
+  palettes.ontoggle = event => {
+    const open = event.newState === "open";
+    $("gradientPalette").setAttribute("aria-expanded", String(open));
+    if (open) {
+      const selected = [...palettes.children].find(button => button.getAttribute("aria-selected") === "true") || palettes.children[0];
+      selected?.focus({ preventScroll: true });
+      selected?.scrollIntoView({ block: "nearest" });
+    }
+  };
+  palettes.onkeydown = event => {
+    if (event.key === "Tab") {
+      palettes.hidePopover();
+      $("gradientPalette").focus({ preventScroll: true });
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [...palettes.children], current = buttons.indexOf(event.target);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+      : (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next]?.focus();
+  };
+  globalThis.addEventListener("resize", () => {
+    if (!palettes.matches(":popover-open")) return;
+    palettes.hidePopover();
+    $("gradientPalette").focus({ preventScroll: true });
+  });
+}
 if ($("gradientPosition")) $("gradientPosition").onchange = () => {
   const input = $("gradientPosition");
   const position = Number(input.value);
@@ -2138,7 +2189,6 @@ brightnessControl = wireRangeSlider({
   number: $("brightness"),
   valueText: val => `${val} of 100`
 });
-brightnessControl.setBounds(1, 100);
 
 speedControl = wireRangeSlider({
   range: $("animationSpeedRange"),
@@ -2167,20 +2217,17 @@ if ($("saveInlineForm")) {
 }
 
 if ($("renameForm")) {
-  $("renameForm").onsubmit = e => { e.preventDefault(); submitRename(); };
+  $("renameForm").onsubmit = e => { e.preventDefault(); return submitRename(); };
 }
-if ($("rename")) $("rename").onclick = e => { if (!e) return submitRename(); };
 
 if ($("putRuleForm")) {
-  $("putRuleForm").onsubmit = e => { e.preventDefault(); putScheduleRule(); };
+  $("putRuleForm").onsubmit = e => { e.preventDefault(); return putScheduleRule(); };
 }
-if ($("putRule")) $("putRule").onclick = e => { if (!e) return putScheduleRule(); };
 if ($("cancelRuleEdit")) $("cancelRuleEdit").onclick = () => cancelScheduleEdit();
 
 if ($("defaultPresetForm")) {
-  $("defaultPresetForm").onsubmit = e => { e.preventDefault(); saveDefaultPreset(); };
+  $("defaultPresetForm").onsubmit = e => { e.preventDefault(); return saveDefaultPreset(); };
 }
-if ($("setDefault")) $("setDefault").onclick = e => { if (!e) return saveDefaultPreset(); };
 
 if ($("bedroom")) $("bedroom").onclick = () => loadEditor("/api/template/bedroom", "Bedroom reference");
 if ($("living")) $("living").onclick = () => loadEditor("/api/template/living-room", "Living room reference");
@@ -2205,12 +2252,10 @@ if ($("firmware")) $("firmware").onchange = () => checkFirmwareFile();
 if ($("upload")) $("upload").onclick = () => uploadFirmware();
 if ($("reboot")) $("reboot").onclick = () => rebootDevice();
 
-if (typeof document.addEventListener === "function") {
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) stopPreviewLoop();
-    else renderClockPreview();
-  });
-}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopPreviewLoop();
+  else renderClockPreview();
+});
 
 refresh().catch(error => notice(error.message, "error"));
 setInterval(() => {

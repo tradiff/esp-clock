@@ -115,14 +115,6 @@ h2 {
   color: var(--text-muted);
 }
 
-.pill-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
-
 /* Top banners */
 .banners {
   display: grid;
@@ -391,7 +383,6 @@ h2 {
 .mapping-range-button { width: 44px; min-width: 44px; padding: 0.5rem; }
 .mapping-range-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5px; vertical-align: middle; }
 .mapping-remove:hover { color: var(--danger); background: var(--danger-bg); }
-.mapping-help { margin-top: 0.85rem; margin-bottom: 0; font-size: 0.8rem; color: var(--text-muted); }
 .mapping-footer { margin-bottom: 1rem; }
 
 @media (max-width: 640px) {
@@ -481,18 +472,10 @@ h2 {
   gap: 1.1rem;
 }
 
-.compact-form { gap: 0.85rem; }
-
 .field-block,
 .field-wrap {
   display: grid;
   gap: 0.35rem;
-}
-
-.field-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 0.75rem;
 }
 
 .inline-form {
@@ -508,30 +491,12 @@ h2 {
   border-top: 1px solid var(--border);
 }
 
-label, .field-label {
+label {
   display: grid;
   gap: 0.35rem;
   font-size: 0.84rem;
   font-weight: 500;
   color: var(--text-muted);
-}
-
-.check-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 44px;
-  color: var(--text);
-  font-size: 0.88rem;
-  cursor: pointer;
-}
-
-.check-label input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
 }
 
 input, select, textarea, button {
@@ -651,8 +616,17 @@ input[type="range"] {
   .color-list-row .color-trigger { grid-column: 1 / -1; }
 }
 
+.gradient-name { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .gradient-summary { flex: 1; min-width: 0; height: 30px; border-radius: 6px; border: 1px solid var(--border-strong); }
-.gradient-dialog { width: min(600px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); overflow: auto; }
+.dialog.gradient-dialog { width: min(620px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); overflow: hidden; }
+.gradient-dialog .dialog-body { display: flex; flex-direction: column; max-height: calc(100dvh - 30px); gap: 0; padding: 0; }
+.gradient-dialog-head { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 1rem; flex: none; padding: 1.1rem 1.25rem 0; }
+.gradient-palette-trigger { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2rem, 1fr) 16px; align-items: center; gap: 8px; padding: 0.5rem 0.65rem; text-align: left; font-size: 0.84rem; }
+#gradientPaletteName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gradient-palette-trigger svg { width: 16px; height: 16px; color: var(--text-muted); }
+.gradient-palette-trigger[aria-expanded="true"] { border-color: var(--accent); }
+.gradient-palette-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.gradient-content { min-height: 0; padding: 0 1.25rem 1.1rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--border-strong) var(--surface); }
 .gradient-track-wrap { padding: 24px 12px 0; }
 .gradient-track { position: relative; height: 38px; border-radius: 8px; touch-action: none; }
 .gradient-stop { position: absolute; top: 50%; z-index: 1; width: 28px; min-width: 28px; height: 54px; padding: 0; border: 2px solid #a4a9ad; border-radius: 11px; background: var(--stop); transform: translate(-50%, -50%); cursor: grab; touch-action: none; }
@@ -661,11 +635,30 @@ input[type="range"] {
 .gradient-stop:active { cursor: grabbing; }
 .gradient-scale { display: flex; justify-content: space-between; margin-top: 15px; color: var(--text-muted); font-size: 0.75rem; }
 .gradient-toolbar, .gradient-editor-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.gradient-toolbar { margin-top: 18px; }
-.gradient-editor { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
-.gradient-editor-head { margin-bottom: 18px; }
+.gradient-toolbar { margin-top: 14px; }
+.gradient-editor { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.gradient-editor-head { margin-bottom: 12px; }
 .gradient-selected { display: flex; align-items: center; gap: 10px; }
-.gradient-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.gradient-fields { display: grid; grid-template-columns: minmax(0, 1fr) 108px; gap: 0.6rem 0.8rem; }
+#gradientPickerHome, #gradientPickerHome .color-controls { display: contents; }
+#gradientPickerHome .color-controls > div:nth-child(-n+2) { grid-column: 1 / -1; }
+#gradientPickerHome .color-controls > div:nth-child(3) { grid-row: 3; grid-column: 1; }
+.gradient-fields > div:last-child { grid-row: 3; grid-column: 2; }
+.gradient-fields .num-input { width: 100%; }
+.gradient-palettes { position: fixed; inset: auto; margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); scrollbar-color: var(--border-strong) var(--surface-2); }
+.gradient-palettes:popover-open { display: grid; gap: 2px; }
+.gradient-palette { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 16px; align-items: center; min-width: 0; gap: 10px; padding: 8px; text-align: left; font-size: 0.84rem; border-color: transparent; border-radius: 5px; }
+.gradient-palette-swatch { height: 22px; border-radius: 4px; }
+.gradient-palette[aria-selected="true"] { background: var(--surface-3); }
+.gradient-palette-check { visibility: hidden; width: 6px; height: 11px; margin: 0 4px 3px; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.gradient-palette[aria-selected="true"] .gradient-palette-check { visibility: visible; }
+.gradient-dialog .dialog-actions { flex: none; margin: 0; padding: 0.8rem 1.25rem; border-top: 1px solid var(--border); }
+@media (max-width: 480px) {
+  .gradient-dialog-head { padding-inline: 0.9rem; gap: 0.6rem; }
+  .gradient-palette-trigger { grid-template-columns: minmax(0, 1fr) 2rem 16px; gap: 6px; padding-inline: 0.5rem; }
+  .gradient-content { padding-inline: 0.9rem; }
+  .gradient-dialog .dialog-actions { padding-inline: 0.9rem; }
+}
 
 .enum-field {
   margin: 0;
@@ -1117,20 +1110,6 @@ progress::-moz-progress-bar { background: var(--accent); }
   display: grid;
   gap: 0.85rem;
   padding: 1.25rem;
-}
-
-.dialog-head {
-  margin-bottom: 0;
-}
-
-.dialog-section {
-  display: grid;
-  gap: 0.45rem;
-}
-
-.dialog-section .item-list {
-  max-height: 240px;
-  overflow-y: auto;
 }
 
 .dialog-extra {

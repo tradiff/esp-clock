@@ -32,6 +32,12 @@ JSON requests require `Content-Type: application/json`, a nonzero
 - `GET /`, `/app.css`, `/app.js`, `/pixels.js`, `/mapping.js`: embedded dark-only administration UI.
 - `GET /api/animations`: JSON array describing every registered Animation (`id`,
   `name`, and typed `params` with defaults, integer bounds, or enum options).
+  Gradient Parameters have key `gradient`, label `Gradient`, and type `gradient`.
+- `GET /api/palettes`: built-in gradient palettes, each with `id`, `name`, and
+  `gradient: {"stops":[{"position":0,"color":"#RRGGBB"},...]}`. A gradient
+  Parameter accepts either `{"palette":"sunset"}` or custom `{"stops":[...]}`.
+  Selecting a palette preserves its ID when saving a Preset; editing its stops
+  saves custom stops instead.
 - `GET /api/status`: JSON object with `hostname`, `utc` (Unix seconds or null),
   `local_time` (`HH:MM` or null), `time_source` (`ntp`, `retained`, or
   `untrustworthy`), `last_ntp_age_seconds` (integer or null), `ntp_succeeded`,

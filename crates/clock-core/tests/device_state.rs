@@ -91,6 +91,53 @@ fn mst(y: i32, m: u32, d: u32, h: u32, min: u32) -> i64 {
 }
 
 #[test]
+fn saved_gradient_palette_survives_reload() {
+    let mut store = FakeStore::default();
+    let mut state = DeviceState::load(Some(&store));
+    let now = utc(2026, 1, 15, 20, 0);
+    state
+        .replace_config(&mut store, config(), Some(now), true)
+        .unwrap();
+    let command: LiveCommand = serde_json::from_value(serde_json::json!({
+        "action": "ad_hoc",
+        "brightness": 20,
+        "animation": {
+            "id": "color_loop",
+            "speed": 50,
+            "params": {"gradient": {"palette": "sunset"}}
+        }
+    }))
+    .unwrap();
+    state
+        .apply_live(None, command, Duration::from_secs(1), true)
+        .unwrap();
+    state
+        .apply_live(
+            Some(&mut store),
+            LiveCommand::SaveToPreset {
+                name: "Sunset".into(),
+                overwrite: false,
+            },
+            Duration::from_secs(2),
+            true,
+        )
+        .unwrap();
+    let mut rebooted = DeviceState::load(Some(&store));
+    rebooted.update_time(Some(now));
+    let saved = &rebooted
+        .config()
+        .unwrap()
+        .preset("Sunset")
+        .unwrap()
+        .animation;
+    assert_eq!(
+        serde_json::to_value(saved).unwrap()["params"]["gradient"],
+        serde_json::json!({"palette": "sunset"})
+    );
+    assert_eq!(&rebooted.selection().unwrap().animation, saved);
+}
+
+#[test]
 fn live_and_saved_brightness_use_one_to_one_hundred() {
     let mut store = FakeStore::default();
     let mut state = DeviceState::load(Some(&store));
@@ -98,33 +145,53 @@ fn live_and_saved_brightness_use_one_to_one_hundred() {
     cfg.minimum_brightness = 20;
     cfg.calibrated_ceiling = 80;
     let now = utc(2026, 1, 15, 20, 0);
-    state.replace_config(&mut store, cfg, Some(now), true).unwrap();
+    state
+        .replace_config(&mut store, cfg, Some(now), true)
+        .unwrap();
 
-    state.apply_live(
-        None,
-        LiveCommand::AdHoc { brightness: 1, animation: color(255, 0, 0) },
-        Duration::from_secs(1),
-        true,
-    ).unwrap();
+    state
+        .apply_live(
+            None,
+            LiveCommand::AdHoc {
+                brightness: 1,
+                animation: color(255, 0, 0),
+            },
+            Duration::from_secs(1),
+            true,
+        )
+        .unwrap();
     assert_eq!(state.selection().unwrap().brightness, 1);
     for invalid in [0, 101, 255] {
-        assert!(state.apply_live(
-            None,
-            LiveCommand::AdHoc { brightness: invalid, animation: color(255, 0, 0) },
-            Duration::from_secs(2),
-            true,
-        ).is_err());
+        assert!(state
+            .apply_live(
+                None,
+                LiveCommand::AdHoc {
+                    brightness: invalid,
+                    animation: color(255, 0, 0)
+                },
+                Duration::from_secs(2),
+                true,
+            )
+            .is_err());
         assert_eq!(state.selection().unwrap().brightness, 1);
     }
-    state.apply_live(
-        Some(&mut store),
-        LiveCommand::SaveToPreset { name: "Low".into(), overwrite: false },
-        Duration::from_secs(3),
-        true,
-    ).unwrap();
+    state
+        .apply_live(
+            Some(&mut store),
+            LiveCommand::SaveToPreset {
+                name: "Low".into(),
+                overwrite: false,
+            },
+            Duration::from_secs(3),
+            true,
+        )
+        .unwrap();
     let mut rebooted = DeviceState::load(Some(&store));
     rebooted.update_time(Some(now));
-    assert_eq!(rebooted.config().unwrap().preset("Low").unwrap().brightness, 1);
+    assert_eq!(
+        rebooted.config().unwrap().preset("Low").unwrap().brightness,
+        1
+    );
     assert_eq!(rebooted.selection().unwrap().brightness, 1);
 }
 
@@ -335,11 +402,12 @@ fn deleting_inactive_preset_keeps_pending_live_state_debounced() {
     let mut rebooted = DeviceState::load(Some(&store));
     rebooted.update_time(Some(now));
     assert_eq!(rebooted.selection().unwrap().active_preset, None);
-    assert!(state
-        .due_live_state(Duration::from_secs(3), true)
-        .is_none());
+    assert!(state.due_live_state(Duration::from_secs(3), true).is_none());
     assert_eq!(
-        state.due_live_state(Duration::from_secs(4), true).unwrap().1,
+        state
+            .due_live_state(Duration::from_secs(4), true)
+            .unwrap()
+            .1,
         LastLiveState::Preset {
             preset: "Day".into()
         }

@@ -218,7 +218,6 @@ impl Runtime {
             TimeSource::Unknown => "untrustworthy",
             TimeSource::Ntp => "ntp",
             TimeSource::RetainedRtcHrt => "retained",
-            TimeSource::ExternalRtc => "external_rtc",
         };
         json!({
             "hostname": config.map_or("esp-clock", |c| c.hostname.as_str()),

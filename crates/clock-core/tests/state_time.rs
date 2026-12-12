@@ -1,8 +1,6 @@
 use chrono::NaiveDate;
 use clock_core::animation::AnimationConfig;
-use clock_core::config::{
-    Color, Config, LastLiveState, LiveStateWriter, Preset, ScheduleRule,
-};
+use clock_core::config::{Color, Config, LastLiveState, LiveStateWriter, Preset, ScheduleRule};
 use clock_core::fault::{FaultTracker, TimeSource};
 use clock_core::profiles;
 use clock_core::schedule::{scheduled_rule, Controller};
@@ -340,15 +338,15 @@ fn faults_are_independent_monotonic_and_exact_at_thresholds() {
     assert!(!status.ntp_succeeded);
     faults.ntp_success(s(10801));
     assert!(!faults.status(s(10801)).has_active_fault());
-    faults.update(s(10802), false, TimeSource::ExternalRtc);
-    faults.update(s(100), false, TimeSource::ExternalRtc);
+    faults.update(s(10802), false, TimeSource::RetainedRtcHrt);
+    faults.update(s(100), false, TimeSource::RetainedRtcHrt);
     assert!(!faults.status(s(10861)).wifi_disconnected);
     assert!(faults.status(s(10862)).wifi_disconnected);
     assert!(faults.status(s(10862)).ntp_succeeded);
     assert_eq!(faults.status(s(10862)).last_ntp_age, Some(s(61)));
     assert!(!faults.status(s(21601)).stale_ntp);
     assert!(faults.status(s(21602)).stale_ntp);
-    faults.update(s(21602), true, TimeSource::ExternalRtc);
+    faults.update(s(21602), true, TimeSource::RetainedRtcHrt);
     assert!(faults.status(s(21602)).stale_ntp);
     faults.ntp_success(s(21603));
     assert!(!faults.status(s(21603)).has_active_fault());

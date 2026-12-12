@@ -1,8 +1,8 @@
 use clock_core::animation::{
     blend_normalized, catalog, find, normalize_color, AnimationConfig, FrameContext, ParamValue,
-    ANIMATIONS, DEFAULT_SPEED, MAX_ANIMATION_PARAMS, MAX_SPEED, MIN_SPEED,
+    ANIMATIONS, DEFAULT_SPEED, GRADIENT_PALETTES, MAX_ANIMATION_PARAMS, MAX_SPEED, MIN_SPEED,
 };
-use clock_core::config::{Color, Config, LastLiveState, ValidatedConfig, MIN_BRIGHTNESS};
+use clock_core::config::{Color, Config, LastLiveState, Preset, ValidatedConfig, MIN_BRIGHTNESS};
 use clock_core::device_state::MAX_LIVE_STATE_BYTES;
 use clock_core::geometry::{DigitGlyph, DisplayGeometry, PixelInfo, PixelLocation, Segment};
 use clock_core::render::{self, DisplayRenderer, FAULT_ORANGE, OFF};
@@ -20,7 +20,7 @@ fn anim(id: &str, speed: u8, pairs: &[(&str, ParamValue)]) -> AnimationConfig {
     let mut params = BTreeMap::new();
     if id == "wipe" {
         params.insert(
-            "colors".into(),
+            "gradient".into(),
             ParamValue::Gradient(clock_core::animation::RAINBOW),
         );
     }
@@ -68,8 +68,15 @@ fn registry_invariants_and_catalog_metadata() {
     assert_eq!(meta.len(), ANIMATIONS.len());
     let json = serde_json::to_value(&meta).unwrap();
     let arr = json.as_array().unwrap();
+    for animation in arr {
+        for param in animation["params"].as_array().unwrap() {
+            if param["type"] == "gradient" {
+                assert_eq!(param["key"], "gradient");
+                assert_eq!(param["label"], "Gradient");
+            }
+        }
+    }
     assert_eq!(arr[0]["id"], "solid");
-    assert!(arr[0].get("uses_speed").is_none());
     assert_eq!(arr[0]["params"][0]["key"], "color");
     assert_eq!(arr[0]["params"][0]["type"], "color");
     {
@@ -80,7 +87,7 @@ fn registry_invariants_and_catalog_metadata() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["key"] == "colors" && p["type"] == "gradient"));
+            .any(|p| p["key"] == "gradient" && p["type"] == "gradient"));
         let direction = animation["params"]
             .as_array()
             .unwrap()
@@ -99,12 +106,12 @@ fn registry_invariants_and_catalog_metadata() {
     let color_loop = arr.iter().find(|a| a["id"] == "color_loop").unwrap();
     assert_eq!(color_loop["name"], "Color Loop");
     assert_eq!(color_loop["params"].as_array().unwrap().len(), 1);
-    assert_eq!(color_loop["params"][0]["key"], "colors");
+    assert_eq!(color_loop["params"][0]["key"], "gradient");
     assert_eq!(color_loop["params"][0]["type"], "gradient");
     let orbit = arr.iter().find(|a| a["id"] == "orbit").unwrap();
     assert_eq!(orbit["name"], "Orbit");
     assert_eq!(orbit["params"].as_array().unwrap().len(), 2);
-    assert_eq!(orbit["params"][0]["key"], "colors");
+    assert_eq!(orbit["params"][0]["key"], "gradient");
     assert_eq!(orbit["params"][0]["type"], "gradient");
     assert_eq!(orbit["params"][1]["key"], "direction");
     assert_eq!(orbit["params"][1]["type"], "enum");
@@ -144,7 +151,7 @@ fn parameter_values_round_trip_and_reject_invalid_json_types() {
 
 #[test]
 fn animation_settings_round_trip() {
-    let json = r##"{"id":"wipe","speed":50,"params":{"spread":64,"direction":0,"colors":{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}}}"##;
+    let json = r##"{"id":"wipe","speed":50,"params":{"spread":64,"direction":0,"gradient":{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}}}"##;
     let animation: AnimationConfig = serde_json::from_str(json).unwrap();
     animation.validate().unwrap();
     assert_eq!(
@@ -190,6 +197,64 @@ fn gradient_stops_validate_round_trip_and_wrap() {
 }
 
 #[test]
+fn gradient_palettes_have_valid_stops_and_preserve_references_in_presets() {
+    let mut ids = HashSet::new();
+    assert_eq!(GRADIENT_PALETTES.len(), 10);
+    for palette in GRADIENT_PALETTES {
+        assert!(ids.insert(palette.id));
+        assert!(!palette.name.is_empty());
+        let definition = serde_json::to_value(palette).unwrap();
+        let stops = &definition["gradient"];
+        assert!(stops["stops"].is_array());
+        let custom: clock_core::animation::Gradient =
+            serde_json::from_value(stops.clone()).unwrap();
+        let reference = serde_json::json!({"palette": palette.id});
+        let selected: ParamValue = serde_json::from_value(reference.clone()).unwrap();
+        assert_eq!(serde_json::to_value(selected).unwrap(), reference);
+        let ParamValue::Gradient(gradient) = selected else {
+            panic!("expected gradient");
+        };
+        for position in 0..1536 {
+            let color = gradient.color_at(position);
+            assert!(color.is_normalized());
+            assert_eq!(color, custom.color_at(position));
+        }
+        let mut config = calibrated(profiles::bedroom());
+        let mut animation = AnimationConfig::default_for(find("wipe").unwrap());
+        animation.params.insert("gradient".into(), selected);
+        config
+            .put_preset(
+                Preset {
+                    name: palette.name.into(),
+                    brightness: 20,
+                    animation,
+                },
+                false,
+            )
+            .unwrap();
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            saved["presets"][0]["animation"]["params"]["gradient"],
+            reference
+        );
+        let restored: Config = serde_json::from_value(saved).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored.presets[0].animation.params["gradient"], selected);
+    }
+    for invalid in [
+        serde_json::json!({"palette": "missing"}),
+        serde_json::json!({"palette": null}),
+        serde_json::json!({"palette": "sunset", "stops": []}),
+        serde_json::json!({"palette": "sunset", "extra": true}),
+    ] {
+        assert!(
+            serde_json::from_value::<ParamValue>(invalid.clone()).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn startup_uses_wipe_defaults_with_startup_spread() {
     use clock_core::animation::{startup_animation, STARTUP_SPREAD};
     let (animation, startup) = startup_animation();
@@ -197,6 +262,10 @@ fn startup_uses_wipe_defaults_with_startup_spread() {
     assert_eq!(startup.integer(0), STARTUP_SPREAD);
     assert_eq!(startup.integer(1), defaults.integer(1));
     assert_eq!(startup.gradient(2), defaults.gradient(2));
+    assert_eq!(
+        serde_json::to_value(startup.gradient(2)).unwrap(),
+        serde_json::json!({"palette": "rainbow"})
+    );
     assert_eq!(startup.gradient(2).color_at(128), Color::new(255, 125, 0));
 }
 
@@ -215,7 +284,7 @@ fn parameter_validation_rejects_bad_ids_speeds_types_bounds_and_fields() {
     // Missing param
     assert!(anim("solid", 50, &[]).validate().is_err());
     let mut wipe = AnimationConfig::default_for(find("wipe").unwrap());
-    wipe.params.remove("colors");
+    wipe.params.remove("gradient");
     assert!(wipe.validate().is_err());
     let mut orbit = AnimationConfig::default_for(find("orbit").unwrap());
     orbit.params.remove("direction");
@@ -494,7 +563,7 @@ fn color_loop_cycles_gradient_uniformly() {
         r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}"##,
     )
     .unwrap();
-    color_loop.params.insert("colors".into(), gradient);
+    color_loop.params.insert("gradient".into(), gradient);
     let mask = render::display_mask(&cfg, Some((10, 58)), false).unwrap();
     for (phase, expected) in [
         (0, Color::new(255, 0, 0)),
@@ -516,7 +585,7 @@ fn orbit_rotates_the_custom_gradient_around_the_display() {
         r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":25,"color":"#00FF00"},{"position":50,"color":"#0000FF"},{"position":75,"color":"#FFFFFF"}]}"##,
     )
     .unwrap();
-    config.params.insert("colors".into(), gradient);
+    config.params.insert("gradient".into(), gradient);
     let (animation, params) = config.resolve().unwrap();
     let ParamValue::Gradient(gradient) = gradient else {
         unreachable!()
@@ -595,13 +664,13 @@ fn orbit_rotates_the_custom_gradient_around_the_display() {
 #[test]
 fn ripple_uses_the_gradient_across_space_and_time() {
     let mut config = AnimationConfig::default_for(find("ripple").unwrap());
-    let colors: ParamValue = serde_json::from_str(
+    let gradient: ParamValue = serde_json::from_str(
         r##"{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}"##,
     )
     .unwrap();
-    config.params.insert("colors".into(), colors);
+    config.params.insert("gradient".into(), gradient);
     let (animation, params) = config.resolve().unwrap();
-    let ParamValue::Gradient(gradient) = colors else {
+    let ParamValue::Gradient(gradient) = gradient else {
         unreachable!()
     };
     let geometry = DisplayGeometry {

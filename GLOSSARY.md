@@ -36,6 +36,10 @@ _Avoid_: Effect
 A typed, user-editable input defined by a specific **Animation** (such as a color or integer), distinct from **Brightness** and **Speed**.
 _Avoid_: Variable, option, setting
 
+**Gradient**:
+A looping sequence of positioned color stops, supplied as custom stops or a built-in palette reference.
+The **Gradient** Parameter uses the key `gradient` and type `gradient`.
+
 **Speed**:
 A common numerical pacing setting controlling how fast a changing **Animation** advances over time, separate from **Parameter** values and **Brightness**.
 _Avoid_: Rate, tempo, FPS

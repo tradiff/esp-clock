@@ -17,8 +17,8 @@ impl Animation for Orbit {
     fn params(&self) -> &'static [ParamDef] {
         &[
             ParamDef {
-                key: "colors",
-                label: "Colors",
+                key: "gradient",
+                label: "Gradient",
                 kind: ParamType::Gradient,
                 default: ParamValue::Gradient(RAINBOW),
             },

@@ -8,7 +8,6 @@ pub enum TimeSource {
     Unknown,
     Ntp,
     RetainedRtcHrt,
-    ExternalRtc,
 }
 
 impl TimeSource {

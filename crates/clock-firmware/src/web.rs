@@ -201,6 +201,13 @@ pub fn start(shared: Shared) -> Result<EspHttpServer<'static>, String> {
             respond_json(req, 200, &animations_json)
         })
         .map_err(|e| e.to_string())?;
+    let palettes_json = serde_json::to_vec(clock_core::animation::GRADIENT_PALETTES)
+        .map_err(|e| format!("gradient palette catalog error: {e}"))?;
+    server
+        .fn_handler("/api/palettes", Method::Get, move |req| {
+            respond_json(req, 200, &palettes_json)
+        })
+        .map_err(|e| e.to_string())?;
     let app = shared.clone();
     server
         .fn_handler("/api/status", Method::Get, move |req| {

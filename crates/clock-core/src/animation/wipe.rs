@@ -21,8 +21,8 @@ const PARAMS: &[ParamDef] = &[
         default: ParamValue::Integer(0),
     },
     ParamDef {
-        key: "colors",
-        label: "Colors",
+        key: "gradient",
+        label: "Gradient",
         kind: ParamType::Gradient,
         default: ParamValue::Gradient(RAINBOW),
     },

@@ -142,9 +142,12 @@ impl Animation for DigitChase {
 
         // Trace the colon between the hour and minute digits.
         let colon_steps = if ctx.colon_lit {
-            if ctx.geometry.pixels.iter().any(|pixel| {
-                matches!(pixel.location, PixelLocation::Colon { dot: 1, .. })
-            }) {
+            if ctx
+                .geometry
+                .pixels
+                .iter()
+                .any(|pixel| matches!(pixel.location, PixelLocation::Colon { dot: 1, .. }))
+            {
                 2
             } else {
                 1
@@ -199,7 +202,8 @@ impl Animation for DigitChase {
                         };
                         let track_pos =
                             (digit_offsets[digit_idx] + step_idx as u64) * SEG_UNITS + local_pos;
-                        intensity = intensity.max(chase_intensity(track_pos, head, total_span, tail_span));
+                        intensity =
+                            intensity.max(chase_intensity(track_pos, head, total_span, tail_span));
                     }
                     *pixel = blend_normalized(base_color, chase_color, intensity);
                 }

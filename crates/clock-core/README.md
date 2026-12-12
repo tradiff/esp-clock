@@ -10,7 +10,13 @@ Brightness, including the fault color override.
 
 The animation catalog describes built-in Animations, their Parameters, and
 defaults. The firmware exposes the same catalog through `/api/animations`.
-Gradient Parameters contain two to seven ordered color stops. Positions range
+Gradient Parameters use the key `gradient` and label **Gradient**, with either a built-in reference, such as
+`{"palette":"sunset"}`, or `{"stops":[{"position":0,"color":"#FF0000"},{"position":50,"color":"#0000FF"}]}`.
+Built-in definitions use the same positioned stops and are exposed through
+`/api/palettes`. Catalog references retain their identity in Presets and live state;
+unknown IDs and objects containing both forms are rejected.
+
+Custom gradients contain two to seven ordered color stops. Positions range
 from 0 to 100 around a loop. Positions 0 and 100 represent the same point, so
 only one can contain a stop. The last stop blends back to the first.
 

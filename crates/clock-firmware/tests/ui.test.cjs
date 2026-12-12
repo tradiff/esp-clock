@@ -21,23 +21,38 @@ function makeMockEl(id = "") {
       if (text) this.textContent = `${this.textContent || ""}${text}`;
     },
     replaceChildren() { this.options = []; this.children = []; },
-    add(option) { this.options.push(option); }
+    add(option) { this.options.push(option); },
+    appendChild(child) { this.append(child); },
+    querySelectorAll() { return []; },
+    focus() {}, select() {},
+    showModal() { this.open = true; },
+    close(value) {
+      if (value !== undefined) this.returnValue = value;
+      this.open = false;
+      this.onclose?.();
+    }
   };
   // Real browser DOM elements expose `dataset` as a getter-only property.
   Object.defineProperty(el, "dataset", { get: () => dataset, enumerable: true });
   return el;
 }
 function element(id) {
+  const find = node => node.id === id ? node : (node.children || []).map(find).find(Boolean);
+  for (const root of elements.values()) {
+    const found = find(root);
+    if (found) return found;
+  }
   if (!elements.has(id)) {
     elements.set(id, makeMockEl(id));
-    if (id === "colorDialog") {
-      elements.get(id).showModal = function () { this.open = true; };
-      elements.get(id).close = function () { this.open = false; };
-    }
   }
   return elements.get(id);
 }
 
+const palettes = [{ id: "rainbow", name: "Rainbow", gradient: { stops: [
+  { position: 0, color: "#FF0000" }, { position: 17, color: "#FFFF00" },
+  { position: 33, color: "#00FF00" }, { position: 50, color: "#00FFFF" },
+  { position: 67, color: "#0000FF" }, { position: 83, color: "#FF00FF" }
+] } }];
 const animations = [
   {
     id: "solid",
@@ -55,11 +70,15 @@ const animations = [
         { value: 0, label: "Right" }, { value: 1, label: "Left" },
         { value: 2, label: "Up" }, { value: 3, label: "Down" }
       ] },
-      { key: "colors", label: "Colors", type: "gradient", default: { stops: [
-        { position: 0, color: "#FF0000" }, { position: 17, color: "#FFFF00" },
-        { position: 33, color: "#00FF00" }, { position: 50, color: "#00FFFF" },
-        { position: 67, color: "#0000FF" }, { position: 83, color: "#FF00FF" }
-      ] } }
+      { key: "gradient", label: "Gradient", type: "gradient", default: { palette: "rainbow" } }
+    ]
+  },
+  {
+    id: "signal_bloom",
+    name: "Signal Bloom",
+    params: [
+      { key: "base_color", label: "Base color", type: "color", default: "#8000FF" },
+      { key: "pulse_colors", label: "Pulse colors", type: "color_list", min: 1, max: 7, default: ["#FF5000"] }
     ]
   }
 ];
@@ -70,7 +89,7 @@ const status = {
   wifi: { connected: false, disconnected_seconds: 0 },
   brightness: 20, animation: { id: "solid", speed: 50, params: { color: "#FF0000" } }, active_preset: null,
   schedule: { next_boundary_utc: null, rule_count: 0, override: false },
-  firmware: {}, faults: {}, display: { configured: true }
+  firmware: { boot_health: "passed" }, faults: {}, display: { configured: true }
 };
 const config = {
   minimum_brightness: 2, default_brightness: 20, calibrated_ceiling: 100,
@@ -97,6 +116,10 @@ const context = vm.createContext({
   document: {
     getElementById: element,
     createElement: () => makeMockEl(),
+    createElementNS: () => makeMockEl(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
     hidden: false
   },
   Option: class { constructor(label, value) { this.label = label; this.value = value; } },
@@ -112,37 +135,21 @@ const context = vm.createContext({
       ? status
       : path === "/api/animations"
         ? animations
-        : config;
+        : path === "/api/palettes"
+          ? palettes
+          : config;
     return { ok: true, json: async () => payload };
   },
   XMLHttpRequest: Request,
-  setInterval() {}
+  setInterval() {},
+  setTimeout: (...args) => setTimeout(...args),
+  clearTimeout: (...args) => clearTimeout(...args),
+  requestAnimationFrame: () => 1,
+  cancelAnimationFrame() {},
+  addEventListener() {}
 });
+vm.runInContext(fs.readFileSync("crates/clock-firmware/assets/pixels.js", "utf8"), context);
 vm.runInContext(fs.readFileSync("crates/clock-firmware/assets/app.js", "utf8"), context);
-
-function findParamInput(key) {
-  for (const row of element("animationParams").children) {
-    for (const child of row.children) {
-      if (child.dataset?.paramKey === key) return child;
-      for (const nested of child.children || []) {
-        if (nested.dataset?.paramKey === key) return nested;
-      }
-    }
-  }
-  return null;
-}
-
-function findParamRange(key) {
-  for (const row of element("animationParams").children) {
-    for (const child of row.children) {
-      if (child.dataset?.paramRange === key) return child;
-      for (const nested of child.children || []) {
-        if (nested.dataset?.paramRange === key) return nested;
-      }
-    }
-  }
-  return null;
-}
 
 function findEnumInputs(key) {
   return element("animationParams").children.flatMap(row =>
@@ -150,13 +157,21 @@ function findEnumInputs(key) {
   ).filter(input => input.type === "radio" && input.name === `param_${key}`);
 }
 
-test("live controls, previews, Presets, Schedule editing, and OTA safeguards", async () => {
+test("live controls, previews, Presets, Schedule editing, and OTA safeguards", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slide = async control => {
+    control.oninput();
+    t.mock.timers.tick(120);
+    await context.flushLiveQueue();
+  };
   await vm.runInContext("refresh()", context);
   assert.equal(catalogFetches, 1);
   assert.equal(element("brightness").value, 20);
   assert.equal(element("brightnessRange").value, 20);
   assert(element("status").children.some(child => child.textContent === "Brightness20"));
   assert.equal(element("animationId").value, "solid");
+  assert.equal(element("telemetryBoot").textContent, "Boot: passed");
+  assert.equal(element("telemetryBoot").className, "pill pill-ok");
   assert.equal(element("speedBlock").hidden, false);
   assert(element("systemDetails").children.some(child => child.textContent.includes("Not yet synced")));
   assert.equal(
@@ -170,6 +185,7 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   segment.setAttribute("data-seg", "0");
   const colon = makeMockEl();
   colon.setAttribute("data-colon", "0");
+  const savedSelectors = element("clockSvg").querySelectorAll;
   element("clockSvg").querySelectorAll = selector =>
     selector === "[data-digit]" ? [segment] : [colon];
   const savedAnimation = status.animation;
@@ -181,7 +197,7 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   vm.runInContext("paintClockPreview(0)", context);
   assert.equal(segment.style.fill.toLowerCase(), "#6600ff");
   config.strip.color_gamma_tenths = 28;
-  status.animation = { id: "wipe", speed: 50, params: { spread: 0, direction: 0, colors: { stops: [
+  status.animation = { id: "wipe", speed: 50, params: { spread: 0, direction: 0, gradient: { stops: [
     { position: 0, color: "#FF0000" }, { position: 17, color: "#FFFF00" },
     { position: 33, color: "#00FF00" }, { position: 50, color: "#00FFFF" },
     { position: 67, color: "#0000FF" }, { position: 83, color: "#FF00FF" }
@@ -194,7 +210,7 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   assert.equal(colon.style.fill, "");
   status.faults.stale_ntp = false;
   status.animation = savedAnimation;
-  delete element("clockSvg").querySelectorAll;
+  element("clockSvg").querySelectorAll = savedSelectors;
   // The preview traces the colon between the hour and minute digits.
   const colonPreview = vm.runInContext(`(() => {
     const animation = { params: { base_color: "#0000FF", chase_color: "#FF0000", tail: 25 } };
@@ -228,7 +244,7 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   assert.equal(vm.runInContext("brightnessText(1)", context), "1");
   assert.equal(vm.runInContext("brightnessText(100)", context), "100");
   assert.equal(vm.runInContext("brightnessText(101)", context), "—");
-  const preservedColor = findParamInput("color");
+  const preservedColor = element("param_color");
   preservedColor.onclick();
   element("colorHex").value = "#00FF00";
   await element("colorForm").onsubmit({ preventDefault() {} });
@@ -239,7 +255,7 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   assert.equal(requests[0].body.brightness, 1);
   requests.length = 0;
   element("brightnessRange").value = "100";
-  await element("brightnessRange").oninput();
+  await slide(element("brightnessRange"));
   assert.equal(requests[0].body.brightness, 100);
   requests.length = 0;
   config.minimum_brightness = 20;
@@ -255,13 +271,13 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
 
   // Solid accepts and preserves Speed even though its color does not change.
   element("animationSpeedRange").value = "73";
-  await element("animationSpeedRange").oninput();
+  await slide(element("animationSpeedRange"));
   assert.equal(requests[0].body.animation.speed, 73);
   assert.equal(element("animationSpeed").value, "73");
   assert(vm.runInContext('animationText(lastStatus.animation)', context).includes("speed 73"));
   requests.length = 0;
   element("animationSpeedRange").value = "50";
-  await element("animationSpeedRange").oninput();
+  await slide(element("animationSpeedRange"));
   requests.length = 0;
 
   const fetchesAfterFirst = configFetches;
@@ -275,12 +291,12 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   element("brightness").value = "100";
   element("brightness").min = "1";
   element("brightness").max = "100";
-  const colorInput = findParamInput("color");
+  const colorInput = element("param_color");
   assert(colorInput);
   colorInput.onclick();
   element("colorHex").value = "330080";
   await vm.runInContext("refresh()", context);
-  assert.equal(findParamInput("color"), colorInput);
+  assert.equal(element("param_color"), colorInput);
   assert.equal(requests.length, 0);
   await element("colorForm").onsubmit({ preventDefault() {} });
   assert.equal(colorInput.value, "#6600FF");
@@ -329,7 +345,7 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   requests.length = 0;
   element("brightness").value = "50";
   element("animationSpeedRange").value = "73";
-  await element("animationSpeedRange").oninput();
+  await slide(element("animationSpeedRange"));
   requests.length = 0;
   element("animationId").value = "wipe";
   await element("animationId").onchange();
@@ -346,19 +362,19 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
       animation: {
         id: "wipe",
         speed: 73,
-        params: { spread: 100, direction: 0, colors: animations[1].params[2].default }
+        params: { spread: 100, direction: 0, gradient: animations[1].params[2].default }
       }
     }
   }]);
 
   // Integer parameters use sliders.
   requests.length = 0;
-  const spreadRange = findParamRange("spread");
-  const spreadInput = findParamInput("spread");
+  const spreadRange = element("param_spread_range");
+  const spreadInput = element("param_spread");
   assert(spreadRange && spreadRange.type === "range");
   assert(spreadInput && spreadInput.type === "number");
   spreadRange.value = "7";
-  await spreadRange.oninput();
+  await slide(spreadRange);
   assert.equal(spreadInput.value, "7");
   assert.equal(requests[0].body.animation.params.spread, 7);
   assert.equal(requests[0].body.animation.params.direction, 0);
@@ -366,18 +382,18 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   // Speed slider and integer param updates work and reject out-of-range integers
   requests.length = 0;
   element("animationSpeedRange").value = "72";
-  await element("animationSpeedRange").oninput();
+  await slide(element("animationSpeedRange"));
   assert.equal(element("animationSpeed").value, "72");
   assert.equal(requests[0].body.animation.speed, 72);
 
   // Enum parameters use a single-choice group and preserve the numeric API value.
   requests.length = 0;
   vm.runInContext(`syncAnimationForm({
-    id: "wipe", speed: 72, params: { spread: 0, colors: ${JSON.stringify(animations[1].params[2].default)}, direction: 3 }
+    id: "wipe", speed: 72, params: { spread: 0, gradient: ${JSON.stringify(animations[1].params[2].default)}, direction: 3 }
   })`, context);
   assert.deepEqual(findEnumInputs("direction").map(input => input.checked), [false, false, false, true]);
   vm.runInContext(`syncAnimationForm({
-    id: "wipe", speed: 72, params: { spread: 0, colors: ${JSON.stringify(animations[1].params[2].default)}, direction: 0 }
+    id: "wipe", speed: 72, params: { spread: 0, gradient: ${JSON.stringify(animations[1].params[2].default)}, direction: 0 }
   })`, context);
   const directions = findEnumInputs("direction");
   assert.equal(directions.length, 4);
@@ -416,7 +432,7 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
         animation: {
           id: "wipe",
           speed: 72,
-          params: { spread: 0, colors: animations[1].params[2].default, direction: 2 }
+          params: { spread: 0, gradient: animations[1].params[2].default, direction: 2 }
         }
       }
     },
@@ -440,7 +456,10 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
 
   // OTA upload behavior
   element("firmware").files = [{}];
-  element("upload").onclick();
+  let upload = element("upload").onclick();
+  assert.equal(element("confirmDialog").open, true);
+  element("confirmDialog").close("confirm");
+  await upload;
   assert.equal(element("upload").disabled, true);
   request.status = 400;
   request.responseText = '{"error":"invalid image"}';
@@ -448,7 +467,9 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   request.onloadend();
   assert.equal(element("uploadStatus").textContent, "Update failed: invalid image");
   assert.equal(element("upload").disabled, false);
-  element("upload").onclick();
+  upload = element("upload").onclick();
+  element("confirmDialog").close("confirm");
+  await upload;
   request.onerror();
   request.onloadend();
   assert.equal(element("uploadStatus").textContent, "Upload failed");
@@ -478,7 +499,7 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   schedActions.children[0].onclick();
   element("ruleTime").value = "22:30";
   element("rulePreset").value = "Night Red";
-  await element("putRule").onclick();
+  await element("putRuleForm").onsubmit({ preventDefault() {} });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].path, "/api/config");
   assert.deepEqual(requests[0].body.schedule, [{ start_minute: 1350, preset: "Night Red" }]);
@@ -490,4 +511,132 @@ test("live controls, previews, Presets, Schedule editing, and OTA safeguards", a
   assert.equal(element("openSavePreset").disabled, true);
   assert.equal(element("savePreset").disabled, true);
   assert.equal(element("import").disabled, true);
+});
+
+test("destructive actions require explicit confirmation on every opening", async () => {
+  const dialog = element("confirmDialog");
+  dialog.returnValue = "";
+  dialog.showModal = function () { this.open = true; };
+  dialog.close = function (value) {
+    if (value !== undefined) this.returnValue = value;
+    this.open = false;
+    this.onclose?.();
+  };
+  requests.length = 0;
+
+  let pending = context.rebootDevice();
+  assert.equal(dialog.open, true);
+  assert.equal(requests.length, 0);
+  element("confirmCancel").onclick();
+  await pending;
+  assert.equal(requests.length, 0);
+
+  dialog.returnValue = "";
+  pending = context.rebootDevice();
+  dialog.close();
+  await pending;
+  assert.equal(requests.length, 0);
+
+  pending = context.rebootDevice();
+  dialog.close("confirm");
+  await pending;
+  assert.deepEqual(requests.map(request => request.path), ["/api/reboot"]);
+  requests.length = 0;
+
+  pending = context.rebootDevice();
+  dialog.close();
+  await pending;
+  assert.equal(requests.length, 0);
+
+  element("firmware").files = [{ name: "app.bin", size: 1024 }];
+  const previousUpload = request;
+  dialog.showModal = undefined;
+  await assert.rejects(async () => context.uploadFirmware());
+  assert.equal(request, previousUpload);
+  assert.equal(requests.length, 0);
+});
+
+test("catalog failures are reported and startup refresh recovers on retry", async () => {
+  const invalid = /Invalid animation or palette catalog/;
+  for (const [failurePath, failure, message] of [
+    ["/api/palettes", { ok: false, value: { error: "Palettes unavailable" } }, /Palettes unavailable/],
+    ["/api/palettes", { ok: true, value: palettes.map(palette => ({ ...palette, name: "" })) }, invalid],
+    ["/api/palettes", { ok: true, value: palettes.map(palette => ({ ...palette, id: "sunset" })) }, invalid],
+    ...[
+      [null],
+      [{ ...animations[0], name: "" }],
+      [{ ...animations[0], params: null }],
+      [animations[0], animations[0]],
+      [{ ...animations[0], params: [animations[0].params[0], animations[0].params[0]] }],
+      ...[
+        null,
+        { key: "", label: "Color", type: "color", default: "#FF0000" },
+        { key: "color", label: "", type: "color", default: "#FF0000" },
+        { key: "color", label: "Color", type: "unknown", default: "#FF0000" },
+        { key: "color", label: "Color", type: "color", default: "#800000" },
+        { key: "gradient", label: "Gradient", type: "gradient", default: { palette: "missing" } },
+        { key: "spread", label: "Spread", type: "integer", min: 100, max: 0, default: 50 },
+        { key: "spread", label: "Spread", type: "integer", min: 0, max: 100, default: 101 },
+        { key: "spread", label: "Spread", type: "integer", min: 0, max: 2147483648, default: 50 },
+        { key: "direction", label: "Direction", type: "enum", options: [], default: 0 },
+        { key: "direction", label: "Direction", type: "enum", options: [{ value: 0, label: "Right" }], default: 1 },
+        { key: "direction", label: "Direction", type: "enum", options: [{ value: 0, label: "" }], default: 0 },
+        { key: "direction", label: "Direction", type: "enum", options: [{ value: 0, label: "Right" }, { value: 0, label: "Left" }], default: 0 },
+        { key: "pulse_colors", label: "Pulse colors", type: "color_list", min: 1, max: 8, default: ["#FF0000"] },
+        { key: "pulse_colors", label: "Pulse colors", type: "color_list", min: 1, max: 7, default: [] },
+        { key: "pulse_colors", label: "Pulse colors", type: "color_list", min: 1, max: 7, default: ["#000000"] }
+      ].map(param => [{ ...animations[0], params: [param] }])
+    ].map(value => ["/api/animations", { ok: true, value }, invalid])
+  ]) {
+    const nodes = new Map();
+    const catalogRequests = [];
+    let failing = true;
+    const context = vm.createContext({
+      document: {
+        getElementById(id) {
+          if (id === "clockSvg") return null;
+          if (!nodes.has(id)) nodes.set(id, makeMockEl(id));
+          return nodes.get(id);
+        },
+        createElement: () => makeMockEl(),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        hidden: false
+      },
+      Option: class { constructor(label, value) { this.label = label; this.value = value; } },
+      setInterval() {},
+      setTimeout() {}, clearTimeout() {},
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+      addEventListener() {},
+      fetch: async path => {
+        if (["/api/animations", "/api/palettes"].includes(path)) catalogRequests.push(path);
+        if (path === failurePath && failing) {
+          return { ok: failure.ok, json: async () => failure.value };
+        }
+        const data = path === "/api/animations" ? animations : path === "/api/palettes" ? palettes
+          : path === "/api/status" ? {
+            config_epoch: 1, local_time: null, time_source: "untrustworthy", active_preset: null,
+            brightness: null, animation: null, display: { configured: true }, firmware: {}, faults: {},
+            schedule: { rule_count: 0, override: false }
+          } : {
+            default_brightness: 20, default_animation: { id: "solid", speed: 50, params: { color: "#FF0000" } },
+            presets: [], schedule: [], strip: {}
+          };
+        return { ok: true, json: async () => data };
+      }
+    });
+    vm.runInContext(fs.readFileSync("crates/clock-firmware/assets/app.js", "utf8"), context);
+    await assert.rejects(vm.runInContext("refresh()", context), message);
+    assert.match(nodes.get("banners").children[0].textContent, message);
+    assert.equal(vm.runInContext("animationCatalog.length + gradientPalettes.length", context), 0);
+    failing = false;
+    await vm.runInContext("refresh()", context);
+    assert.equal(nodes.get("banners").children.length, 0);
+    assert.equal(vm.runInContext("animationCatalog.length", context), animations.length);
+    assert.equal(vm.runInContext("gradientPalettes.length", context), palettes.length);
+    assert.equal(vm.runInContext("lastStatus.local_time", context), null);
+    assert.deepEqual(catalogRequests, ["/api/animations", "/api/palettes", "/api/animations", "/api/palettes"]);
+  }
 });

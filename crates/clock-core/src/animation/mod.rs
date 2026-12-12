@@ -1,6 +1,7 @@
 mod color_loop;
 mod digit_chase;
 mod orbit;
+mod palettes;
 mod ripple;
 mod signal_bloom;
 mod solid;
@@ -10,6 +11,8 @@ use crate::config::{Color, Result};
 use crate::geometry::{DigitGlyph, DisplayGeometry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub use palettes::{GradientPalette, GRADIENT_PALETTES};
 
 pub const MAX_ANIMATION_PARAMS: usize = 8;
 pub const MIN_SPEED: u8 = 1;
@@ -113,94 +116,111 @@ pub struct GradientStop {
 pub struct Gradient {
     stops: [GradientStop; 7],
     len: u8,
+    palette: Option<usize>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GradientInput {
-    stops: Vec<GradientStop>,
+#[serde(untagged, deny_unknown_fields)]
+enum GradientInput {
+    Palette { palette: String },
+    Stops { stops: Vec<GradientStop> },
 }
 
 impl TryFrom<GradientInput> for Gradient {
     type Error = &'static str;
 
     fn try_from(input: GradientInput) -> std::result::Result<Self, Self::Error> {
-        if !(2..=7).contains(&input.stops.len()) {
+        let stops = match input {
+            GradientInput::Palette { palette } => {
+                let index = GRADIENT_PALETTES
+                    .iter()
+                    .position(|definition| definition.id == palette)
+                    .ok_or("unknown gradient palette")?;
+                return Ok(Self {
+                    palette: Some(index),
+                    ..GRADIENT_PALETTES[index].gradient
+                });
+            }
+            GradientInput::Stops { stops } => stops,
+        };
+        if !(2..=7).contains(&stops.len()) {
             return Err("gradient requires 2 to 7 stops");
         }
-        if input.stops.iter().any(|s| s.position > 100)
-            || (input.stops.first().is_some_and(|s| s.position == 0)
-                && input.stops.last().is_some_and(|s| s.position == 100))
+        if stops.iter().any(|s| s.position > 100)
+            || (stops.first().is_some_and(|s| s.position == 0)
+                && stops.last().is_some_and(|s| s.position == 100))
         {
             return Err(
                 "gradient positions must be 0 to 100, with only one stop at the loop boundary",
             );
         }
-        if input
-            .stops
-            .windows(2)
-            .any(|s| s[0].position >= s[1].position)
-        {
+        if stops.windows(2).any(|s| s[0].position >= s[1].position) {
             return Err("gradient positions must be strictly increasing");
         }
-        if input.stops.iter().any(|s| !s.color.is_normalized()) {
+        if stops.iter().any(|s| !s.color.is_normalized()) {
             return Err("gradient colors must have a channel at 255");
         }
-        let mut stops = [GradientStop {
+        let mut storage = [GradientStop {
             position: 0,
             color: Color::new(255, 0, 0),
         }; 7];
-        stops[..input.stops.len()].copy_from_slice(&input.stops);
+        storage[..stops.len()].copy_from_slice(&stops);
         Ok(Self {
-            stops,
-            len: input.stops.len() as u8,
+            stops: storage,
+            len: stops.len() as u8,
+            palette: None,
         })
     }
 }
 
 impl From<Gradient> for GradientInput {
     fn from(gradient: Gradient) -> Self {
-        Self {
-            stops: gradient.stops[..gradient.len as usize].to_vec(),
+        match gradient.palette {
+            Some(index) => Self::Palette {
+                palette: GRADIENT_PALETTES[index].id.into(),
+            },
+            None => Self::Stops {
+                stops: gradient.stops[..gradient.len as usize].to_vec(),
+            },
         }
     }
 }
 
-pub const RAINBOW: Gradient = Gradient {
-    stops: [
-        GradientStop {
-            position: 0,
-            color: Color::new(255, 0, 0),
-        },
-        GradientStop {
-            position: 17,
-            color: Color::new(255, 255, 0),
-        },
-        GradientStop {
-            position: 33,
-            color: Color::new(0, 255, 0),
-        },
-        GradientStop {
-            position: 50,
-            color: Color::new(0, 255, 255),
-        },
-        GradientStop {
-            position: 67,
-            color: Color::new(0, 0, 255),
-        },
-        GradientStop {
-            position: 83,
-            color: Color::new(255, 0, 255),
-        },
-        GradientStop {
-            position: 0,
-            color: Color::new(255, 0, 0),
-        },
-    ],
-    len: 6,
+pub const RAINBOW: Gradient = {
+    const INDEX: usize = 0;
+    assert!(
+        matches!(GRADIENT_PALETTES[INDEX].id.as_bytes(), b"rainbow"),
+        "Rainbow must be first in the palette catalog"
+    );
+    Gradient {
+        palette: Some(INDEX),
+        ..GRADIENT_PALETTES[INDEX].gradient
+    }
 };
 
 impl Gradient {
+    const fn from_stops(input: &[(u8, u32)]) -> Self {
+        assert!(input.len() >= 2 && input.len() <= 7);
+        let mut gradient = Self {
+            stops: [GradientStop {
+                position: 0,
+                color: Color::new(255, 0, 0),
+            }; 7],
+            len: input.len() as u8,
+            palette: None,
+        };
+        let mut i = 0;
+        while i < input.len() {
+            let (position, hex) = input[i];
+            let color = Color::new((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+            assert!(position < 100 && (i == 0 || input[i - 1].0 < position));
+            assert!(hex <= 0xFFFFFF && (color.r == 255 || color.g == 255 || color.b == 255));
+            gradient.stops[i] = GradientStop { position, color };
+            i += 1;
+        }
+        gradient
+    }
+
     pub fn color_at(self, position: u16) -> Color {
         let stops = &self.stops[..self.len as usize];
         let position = u32::from(position % 1536) * 100;
@@ -295,10 +315,6 @@ pub trait Animation: Sync {
     fn id(&self) -> &'static str;
     fn name(&self) -> &'static str;
     fn params(&self) -> &'static [ParamDef];
-
-    fn validate_params(&self, _params: &ResolvedParams) -> Result<()> {
-        Ok(())
-    }
 
     fn render(&self, ctx: &FrameContext<'_>, params: &ResolvedParams, out: &mut [Color]);
 }
@@ -433,7 +449,6 @@ impl AnimationConfig {
             values: resolved,
             len: defs.len(),
         };
-        animation.validate_params(&params)?;
         Ok((animation, params))
     }
 
